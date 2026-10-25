@@ -1,0 +1,14 @@
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+
+# Model weights (re-downloaded automatically by Ultralytics)
+*.pt
+
+# Ultralytics output folders
+runs/
+
+# macOS
+.DS_Store
