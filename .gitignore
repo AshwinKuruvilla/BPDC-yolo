@@ -12,3 +12,8 @@ runs/
 
 # macOS
 .DS_Store
+
+# Video files (large; keep out of git)
+*.mp4
+*.mov
+*.avi
