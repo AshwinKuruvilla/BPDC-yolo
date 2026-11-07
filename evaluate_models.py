@@ -30,9 +30,10 @@ DATASETS = {
 EVAL_CONF = 0.001  # mAP needs (almost) every prediction, like `yolo val`; the router applies its own thresholds
 
 
-def load_dataset(name, n_images, seed):
+def load_dataset(name, n_images, seed, exclude=()):
     d = {k: Path(v).expanduser() for k, v in DATASETS[name].items()}
     files = sorted(p.name for p in d["images"].iterdir() if p.suffix.lower() in {".jpg", ".png"})
+    files = [f for f in files if f not in set(exclude)]
     if n_images and n_images < len(files):
         files = sorted(random.Random(seed).sample(files, n_images))  # fixed seed: same subset every run
     if "json" in d:
@@ -50,14 +51,18 @@ def main():
     parser.add_argument("--n-images", type=int, default=500, help="random subset size (0 = all)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--models", nargs="*", help="short names (default: all in config)")
+    parser.add_argument("--exclude", help="a cache .pkl whose images to leave out (keeps a test set separate from the tuning set)")
+    parser.add_argument("--tag", default="", help="extra label for the cache file name, e.g. test")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     detector = make_detector(cfg)
     models = args.models or list(cfg["models"])
-    img_dir, files, gt, gt_names = load_dataset(args.dataset, args.n_images, args.seed)
+    exclude = pickle.loads(Path(args.exclude).read_bytes())["files"] if args.exclude else ()
+    img_dir, files, gt, gt_names = load_dataset(args.dataset, args.n_images, args.seed, exclude)
 
-    cache_path = Path("runs/eval") / f"{args.dataset}_{len(files)}_seed{args.seed}.pkl"
+    tag = f"_{args.tag}" if args.tag else ""
+    cache_path = Path("runs/eval") / f"{args.dataset}_{len(files)}_seed{args.seed}{tag}.pkl"
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     cache = pickle.loads(cache_path.read_bytes()) if cache_path.exists() else {"files": files, "gt": gt, "dets": {}}
 

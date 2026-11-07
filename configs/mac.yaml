@@ -16,8 +16,17 @@ iou: 0.7     # NMS overlap threshold
 
 # Real wall-clock ms per image for each model, measured on THIS machine by benchmark.py.
 # The router uses these as the "cost" of each model. Fill in from benchmark.py output.
-# Measured 2026-11-07 on trialpers/ (10 photos, some very large), medians, while a download ran: re-measure.
-costs_ms: {n: 30.3, s: 36.9, m: 76.5, l: 100.1, x: 184.0}
+# Measured 2026-11-07: medians over 100 COCO val2017 images x 2 reps (benchmark.py --limit 100 --reps 2).
+costs_ms: {n: 26.0, s: 36.9, m: 80.6, l: 103.8, x: 185.0}
+
+# Photo router (step 3). score and levels are filled in by tune_router.py.
+router:
+  first: s               # always run this model first (s beats n here: only ~7 ms dearer on the Mac, far more accurate)
+  score: mid_low         # which uncertainty score (see yolo_router/router.py SCORES)
+  levels:                # escalate to `model` when score >= threshold (highest level reached wins)
+    - {threshold: 5.65, model: l}   # tuned 2026-11-07 on coco_500_seed0 (0.513 @ 68.0 ms). TEST (seed1): 0.560 @ 64.3 ms vs always-m 0.559 @ 80.6
+  small_area: 0.003      # box area / image area below this counts as a small object
+  cross_iou: 0.6         # overlap above this with different classes counts as a conflict
 
 profiles:
   photo:

@@ -1,0 +1,91 @@
+"""The router: run nano first, measure how unsure it is, and escalate to a bigger model if needed.
+
+    image -> nano -> uncertainty score -> score < every threshold?  keep nano's result
+                                       -> otherwise run the model of the highest level reached
+
+The same features()/score() functions are used live (Router.route) and in offline tuning
+(tune_router.py works on cached detections), so tuned numbers describe the live behaviour.
+Everything tunable comes from the config's `router:` section.
+"""
+
+import time
+
+import numpy as np
+
+from .evaluate import box_iou
+
+# Candidate ways to turn nano's output into one "how unsure is it?" number.
+# tune_router.py tries each one and keeps whichever reaches the accuracy target most cheaply.
+SCORES = {
+    # count of middling-confidence boxes (0.25-0.5): nano saw something but isn't sure
+    "mid": lambda f: f["n_mid"],
+    # middling boxes plus half-weight for weak ones (0.1-0.25)
+    "mid_low": lambda f: f["n_mid"] + 0.5 * f["n_low"],
+    # share of nano's boxes that are uncertain, from 0 (all sure) to 1 (none sure)
+    "unsure_frac": lambda f: (f["n_mid"] + f["n_low"]) / (f["n_sure"] + f["n_mid"] + f["n_low"] + 1),
+    # many small objects predicts that nano will miss things
+    "small": lambda f: f["n_small"],
+    # a mix of all the warning signs, including the same spot getting two different labels
+    "combined": lambda f: f["n_mid"] + 0.5 * f["n_low"] + 0.5 * f["n_small"] + 2 * f["n_cross"],
+}
+
+
+def features(dets, cfg):
+    """Warning signs from the first model's detections. Cheap numpy only: this runs on the Pi's CPU."""
+    c = dets.conf
+    sure, mid, low = c >= 0.5, (c >= 0.25) & (c < 0.5), (c >= 0.1) & (c < 0.25)
+    kept = c >= 0.25
+    h, w = dets.image_shape
+    area = (dets.xyxy[:, 2] - dets.xyxy[:, 0]) * (dets.xyxy[:, 3] - dets.xyxy[:, 1]) / (h * w)
+    n_small = int(((area < cfg.get("small_area", 0.003)) & kept).sum())   # ~32x32 px in a 640x480 image
+    # pairs of fairly-confident boxes on nearly the same spot with different classes (dog + cat)
+    xy, cl = dets.xyxy[kept], dets.cls[kept]
+    iou = np.triu(box_iou(xy, xy), 1)
+    n_cross = int(((iou > cfg.get("cross_iou", 0.6)) & (cl[:, None] != cl[None, :])).sum())
+    return {"n_sure": int(sure.sum()), "n_mid": int(mid.sum()), "n_low": int(low.sum()),
+            "n_small": n_small, "n_cross": n_cross,
+            "max_conf": float(c.max()) if len(c) else 0.0}
+
+
+def score(feats, cfg):
+    return SCORES[cfg["score"]](feats)
+
+
+def choose_model(s, cfg):
+    """levels: list of {threshold, model}, low to high. Return the model of the highest level the
+    score reaches, or None to keep the first model's result."""
+    chosen = None
+    for level in cfg["levels"]:
+        if s >= level["threshold"]:
+            chosen = level["model"]
+    return chosen
+
+
+class Router:
+    def __init__(self, cfg, detector):
+        self.rcfg = cfg["router"]
+        self.detector = detector
+        self.log = []   # one entry per image: score, decision, time; for tuning and a learned router later
+
+    def warmup(self):
+        """Load and run every model the router might use, so loading time never lands on a real image."""
+        for model in [self.rcfg["first"]] + [lvl["model"] for lvl in self.rcfg["levels"]]:
+            self.detector.warmup(model)
+
+    def route(self, image, conf=None):
+        start = time.perf_counter()
+        first = self.rcfg["first"]
+        dets = self.detector.detect(image, first, conf=min(0.1, conf) if conf is not None else 0.1)
+        feats = features(dets, self.rcfg)
+        s = score(feats, self.rcfg)
+        model = choose_model(s, self.rcfg)
+        if model is not None:
+            dets = self.detector.detect(image, model, conf=conf)
+        elif conf is not None:
+            dets = dets.above(conf)
+        else:
+            dets = dets.above(self.detector.cfg.get("conf", 0.25))
+        total_ms = (time.perf_counter() - start) * 1000
+        dets.extra.update({"score": s, "escalated_to": model, "router_ms": total_ms, "features": feats})
+        self.log.append({"score": s, "escalated_to": model, "ms": total_ms, **feats})
+        return dets

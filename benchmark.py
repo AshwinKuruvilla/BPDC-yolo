@@ -3,6 +3,7 @@
 Usage (with the venv active):
     python benchmark.py                          # all models in configs/mac.yaml, on trialpers/
     python benchmark.py --models n m --reps 5
+    python benchmark.py --source ~/datasets/coco/val2017 --limit 100 --reps 2
     python benchmark.py --config pi --source some/folder/   # on the Pi later
 """
 
@@ -23,6 +24,7 @@ def main():
     parser.add_argument("--source", default="trialpers/", help="folder of images")
     parser.add_argument("--models", nargs="*", help="short names to test (default: all in config)")
     parser.add_argument("--reps", type=int, default=3, help="times to run each image")
+    parser.add_argument("--limit", type=int, default=0, help="use only the first N images (0 = all)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -30,7 +32,8 @@ def main():
     models = args.models or list(cfg["models"])
 
     # Load images once up front so disk reading isn't counted as model cost.
-    paths = sorted(p for p in Path(args.source).iterdir() if p.suffix.lower() in IMAGE_EXTS)
+    paths = sorted(p for p in Path(args.source).expanduser().iterdir() if p.suffix.lower() in IMAGE_EXTS)
+    paths = paths[:args.limit] if args.limit else paths
     images = [cv2.imread(str(p)) for p in paths]
     print(f"{len(images)} images from {args.source}, {args.reps} reps each, backend={cfg['backend']}\n")
 

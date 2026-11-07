@@ -1,0 +1,151 @@
+"""Tune the photo router offline from cached detections (see evaluate_models.py).
+
+For every candidate uncertainty score, threshold and escalation target, simulate the router on the
+tuning set: per image, keep nano's detections or swap in the bigger model's, and charge
+cost(n) + cost(escalated model). Keep the cheapest policy that reaches the accuracy target
+(reference model's mAP50-95 minus max_map_drop), then check it once on the separate test set.
+
+Usage (with the venv active):
+    python tune_router.py --tune runs/eval/coco_500_seed0.pkl --test runs/eval/coco_500_seed1_test.pkl
+"""
+
+import argparse
+import itertools
+import pickle
+from pathlib import Path
+
+import numpy as np
+
+from yolo_router import load_config
+from yolo_router.evaluate import match
+from yolo_router.router import SCORES, features
+
+MODELS = ["n", "s", "m", "l", "x"]
+QUANTILES = np.arange(0, 101, 5)
+
+
+class Sim:
+    """Precomputes per-image matches for every model so each policy's mAP takes milliseconds."""
+
+    def __init__(self, cache_path, rcfg):
+        c = pickle.loads(Path(cache_path).read_bytes())
+        self.files, gt, dets = c["files"], c["gt"], c["dets"]
+        self.parts = {m: [(match(dets[m][f].xyxy, dets[m][f].cls, dets[m][f].conf, *gt[f]),
+                           dets[m][f].conf, dets[m][f].cls) for f in self.files] for m in MODELS}
+        self.target_cls = np.concatenate([gt[f][1] for f in self.files])
+        self.feats = [features(dets[rcfg["first"]][f], rcfg) for f in self.files]
+
+    def map(self, picks):
+        """picks: model name per image. Returns mAP50-95 of that combination."""
+        from ultralytics.utils.metrics import ap_per_class
+        chosen = [self.parts[m][i] for i, m in enumerate(picks)]
+        out = ap_per_class(np.concatenate([c[0] for c in chosen]), np.concatenate([c[1] for c in chosen]),
+                           np.concatenate([c[2] for c in chosen]), self.target_cls)
+        return float(out[5].mean())
+
+
+def apply(scores, levels, first="n"):
+    """levels: [(threshold, model), ...] low to high. Same rule as router.choose_model."""
+    picks = np.array([first] * len(scores), dtype=object)
+    for thr, model in levels:
+        picks[scores >= thr] = model
+    return picks
+
+
+def cost_of(picks, costs, first="n"):
+    return float(np.mean([costs[first] + (costs[p] if p != first else 0) for p in picks]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Tune the photo router from cached detections.")
+    parser.add_argument("--config", default="mac")
+    parser.add_argument("--tune", required=True, help="cache .pkl to tune on")
+    parser.add_argument("--test", help="separate cache .pkl to check the chosen policy on")
+    parser.add_argument("--first", help="override the config's first model (e.g. s)")
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    rcfg, costs, prof = cfg["router"], cfg["costs_ms"], cfg["profiles"]["photo"]
+    if args.first:
+        rcfg["first"] = args.first
+    first = rcfg["first"]
+    bigger = MODELS[MODELS.index(first) + 1:]
+    tune = Sim(args.tune, rcfg)
+
+    base = {m: tune.map([m] * len(tune.files)) for m in MODELS}
+    target = base[prof["reference_model"]] - prof["max_map_drop"]
+    print("Baselines on tuning set (mAP50-95 @ ms):",
+          ", ".join(f"{m} {base[m]:.3f} @ {costs[m]}" for m in MODELS))
+    print(f"Target: {prof['reference_model']} {base[prof['reference_model']]:.3f} - {prof['max_map_drop']} = {target:.3f}\n")
+
+    results = []  # (cost, map, score_name, levels)
+    for name, fn in SCORES.items():
+        scores = np.array([fn(f) for f in tune.feats], dtype=float)
+        thr = sorted({float(round(v, 3)) for v in np.percentile(scores, QUANTILES)})
+        for t, m in itertools.product(thr, bigger):                          # one escalation level
+            p = apply(scores, [(t, m)], first)
+            results.append((cost_of(p, costs, first), tune.map(p), name, [(t, m)]))
+        for (t1, t2), (m1, m2) in itertools.product(itertools.combinations(thr[::2], 2),
+                                                    itertools.combinations(bigger, 2)):
+            p = apply(scores, [(t1, m1), (t2, m2)], first)                     # two levels
+            results.append((cost_of(p, costs, first), tune.map(p), name, [(t1, m1), (t2, m2)]))
+
+    ok = [r for r in results if r[1] >= target]
+    print(f"{len(results)} policies simulated; {len(ok)} reach the target.\n")
+    print("Cheapest policy per score that reaches the target:")
+    best_per = {}
+    for r in sorted(ok):
+        best_per.setdefault(r[2], r)
+    for name, r in best_per.items():
+        print(f"  {name:<12} mAP {r[1]:.3f}  cost {r[0]:5.1f} ms  levels {r[3]}")
+    ref_cost = costs[prof["reference_model"]]
+    cheap = [r for r in results if r[0] <= ref_cost]
+    if cheap:
+        r = max(cheap, key=lambda r: r[1])
+        print(f"\nBest accuracy at or below always-{prof['reference_model']}'s cost ({ref_cost} ms): "
+              f"mAP {r[1]:.3f} at {r[0]:.1f} ms, score={r[2]}, levels={r[3]}")
+    if not ok:
+        return
+    best = min(ok)
+    saving = 1 - best[0] / costs[prof["reference_model"]]
+    print(f"\nChosen (first={first}): score={best[2]}, levels={best[3]}: mAP {best[1]:.3f} at {best[0]:.1f} ms "
+          f"({saving:.0%} cheaper than always-{prof['reference_model']})")
+
+    if args.test:
+        test = Sim(args.test, rcfg)
+        tbase = {m: test.map([m] * len(test.files)) for m in MODELS}
+        scores = np.array([SCORES[best[2]](f) for f in test.feats], dtype=float)
+        p = apply(scores, best[3], first)
+        tmap, tcost = test.map(p), cost_of(p, costs, first)
+        ttarget = tbase[prof["reference_model"]] - prof["max_map_drop"]
+        esc = {m: int((p == m).sum()) for m in MODELS}
+        print(f"\nTEST SET (unseen while tuning): router mAP {tmap:.3f} at {tcost:.1f} ms | "
+              f"target {ttarget:.3f} | always-{prof['reference_model']} {tbase[prof['reference_model']]:.3f} "
+              f"@ {costs[prof['reference_model']]} ms | picks {esc}")
+        print("  test baselines:", ", ".join(f"{m} {tbase[m]:.3f}" for m in MODELS))
+
+    # Save the accuracy-vs-cost picture: every policy, the baselines, the chosen one.
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    out = Path("runs/router"); out.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(8, 5.5))
+    ax.scatter([r[0] for r in results], [r[1] for r in results], s=5, alpha=0.25, color="#8aa4c0", label="simulated router policies")
+    ax.plot([costs[m] for m in MODELS], [base[m] for m in MODELS], "o-", color="#1f4e79", label="always one model")
+    for m in MODELS:
+        ax.annotate(m, (costs[m], base[m]), textcoords="offset points", xytext=(6, -10))
+    ax.axhline(target, ls="--", color="#c0504d", lw=1, label=f"target {target:.3f}")
+    ax.scatter([best[0]], [best[1]], s=90, marker="*", color="#e8a33d", zorder=5, label="chosen policy")
+    ax.set_xlabel(f"average ms per image ({args.config} costs)")
+    ax.set_ylabel("mAP50-95 (tuning set)")
+    ax.legend(loc="lower right"); ax.grid(alpha=0.3)
+    fig.tight_layout(); fig.savefig(out / "pareto_tune.png", dpi=130)
+    print(f"\nPlot saved to {out / 'pareto_tune.png'}")
+    print("\nFor the config's router section:")
+    print(f"  score: {best[2]}\n  levels:")
+    for t, m in best[3]:
+        print(f"    - {{threshold: {t}, model: {m}}}")
+
+
+if __name__ == "__main__":
+    main()
