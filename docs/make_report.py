@@ -173,7 +173,7 @@ table([["Choice", "Reason"],
        ["Pinned " + TT("requirements.txt"), "ultralytics 8.4.189, torch 2.14.1, torchvision 0.29.1, opencv-python 5.0.0.93."],
        [TT('device="mps"'), "Uses the M1 GPU through Apple's Metal Performance Shaders."],
        ["Datasets in " + TT("~/datasets/"), "coco128 and COCO val2017 (5,000 images + labels, 806 MB) kept outside the repo."],
-       ["Git (backup: private GitHub repo BPDC-yolo, planned)", "Weights, outputs, videos and personal photos are gitignored."]],
+       ["Git, backed up to private GitHub repo BPDC-yolo", "Weights, outputs, videos and personal photos are gitignored."]],
       [62, 108])
 
 # ================= 4 =================
@@ -357,7 +357,7 @@ python tune_router.py --tune runs/eval/coco_500_seed0.pkl \\
 ''')
 story.append(Paragraph("Appendix B: where everything is", H1))
 table([["What", "Location"],
-       ["Code repository", "~/yolo-router (git, branch main); backup planned as a private GitHub repo, BPDC-yolo"],
+       ["Code repository", "~/yolo-router (git, branch main); backed up to github.com/AshwinKuruvilla/BPDC-yolo (private)"],
        ["Router package / configs", "yolo_router/, configs/mac.yaml, configs/pi.yaml"],
        ["Notes and design decisions", "README.md"],
        ["This report", "docs/yolo-router_report.pdf, built by docs/make_report.py"],

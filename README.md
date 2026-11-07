@@ -147,7 +147,7 @@ Open the `yolo-router` folder, open `detect.py`, and click ▶ (top right). If a
 - `.vscode/settings.json`: points VS Code at `.venv`. The global VS Code setting points at /usr/local/bin/python3 (3.14). VS Code's Python extension is the 2026 "Python Environments" version, where "Select Interpreter" is replaced by "Python: Set Project Environment". Terminals (in VS Code, this app or macOS Terminal) may not auto-activate, so `source .venv/bin/activate` is the reliable fix.
 - `docs/`: `yolo-router_report.pdf` (project report) and `make_report.py`, which builds it (needs reportlab in a separate env; see the file header).
 - `.gitignore`: .venv, `__pycache__`, `*.pt`, `runs/`, `.DS_Store`.
-- Git repo on `main` with one initial commit. `bus.jpg` and `bus_annotated.jpg` are committed; images may need to be kept out of git later.
+- Git repo on `main`, backed up to the **private** GitHub repo https://github.com/AshwinKuruvilla/BPDC-yolo (created 2026-11-07; GitHub CLI `gh` installed via Homebrew, logged in as AshwinKuruvilla). Push with `git push`. This repo has `http.postBuffer` set to 150 MB because pushes over 1 MB failed with HTTP 400. `trialpers/`, `videos/`, weights, `runs/` and datasets are gitignored.
 
 ## Plan / next steps
 1. Quick comparison on `coco128` (128 labelled COCO images, ~7 MB, downloaded automatically by Ultralytics):
