@@ -1,0 +1,373 @@
+"""Builds docs/yolo-router_report.pdf.
+
+Needs reportlab, which is NOT in the project's requirements. Run it from a separate environment:
+    python3.12 -m venv /tmp/pdfenv && /tmp/pdfenv/bin/pip install reportlab pillow
+    /tmp/pdfenv/bin/python docs/make_report.py
+Figures are read from runs/ (gitignored), so regenerate those first if they're missing:
+runs/detect/predict-2,3,4 (detect.py on trialpers/ with n, m, x) and runs/router/pareto_tune.png (tune_router.py).
+"""
+
+from pathlib import Path
+
+from PIL import Image as PILImage
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, Preformatted,
+                                SimpleDocTemplate, Spacer, Table, TableStyle)
+
+PROJ = Path(__file__).resolve().parent.parent
+OUT = PROJ / "docs" / "yolo-router_report.pdf"
+DATE = "7 November 2026"
+
+ACCENT = colors.HexColor("#1F4E79")
+LIGHT = colors.HexColor("#EAF1F8")
+GRID = colors.HexColor("#B7C9DB")
+CODEBG = colors.HexColor("#F4F4F4")
+WARN = colors.HexColor("#FDF3E7")
+
+ss = getSampleStyleSheet()
+H1 = ParagraphStyle("H1", parent=ss["Heading1"], fontSize=16, textColor=ACCENT, spaceBefore=6, spaceAfter=8, keepWithNext=1)
+H2 = ParagraphStyle("H2", parent=ss["Heading2"], fontSize=12.5, textColor=ACCENT, spaceBefore=10, spaceAfter=4, keepWithNext=1)
+B = ParagraphStyle("B", parent=ss["BodyText"], fontSize=10, leading=14, spaceAfter=5)
+SMALL = ParagraphStyle("S", parent=B, fontSize=8.5, leading=11)
+CELL = ParagraphStyle("C", parent=B, fontSize=8.5, leading=11, spaceAfter=0)
+CELLB = ParagraphStyle("CB", parent=CELL, fontName="Helvetica-Bold", textColor=colors.white)
+BUL = ParagraphStyle("BUL", parent=B, leftIndent=14, bulletIndent=4, spaceAfter=2)
+CODEIN = ParagraphStyle("CODEIN", fontName="Courier", fontSize=8, leading=10)
+CALLOUT = ParagraphStyle("CALL", parent=B, backColor=LIGHT, borderColor=ACCENT, borderWidth=0.8,
+                         borderPadding=7, spaceBefore=6, spaceAfter=12)
+CAUTION = ParagraphStyle("CAUT", parent=CALLOUT, backColor=WARN, borderColor=colors.HexColor("#C77C1E"))
+CAP = ParagraphStyle("CAP", parent=SMALL, alignment=TA_CENTER, textColor=colors.HexColor("#444444"))
+TT = lambda s: f"<font face='Courier'>{s}</font>"
+
+story = []
+
+
+def P(t, s=B):
+    story.append(Paragraph(t, s))
+
+
+def bullets(items):
+    for it in items:
+        story.append(Paragraph(it, BUL, bulletText="•"))
+    story.append(Spacer(1, 4))
+
+
+def code(t):
+    box = Table([[Preformatted(t.strip("\n"), CODEIN)]], colWidths=[174 * mm])
+    box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CODEBG), ("BOX", (0, 0), (-1, -1), 0.4, GRID),
+                             ("LEFTPADDING", (0, 0), (-1, -1), 6), ("TOPPADDING", (0, 0), (-1, -1), 5),
+                             ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+    story.append(box)
+    story.append(Spacer(1, 8))
+
+
+def callout(t, style=CALLOUT):
+    story.append(Paragraph(t, style))
+
+
+def table(rows, widths, header=True):
+    data = [[Paragraph(str(c), CELLB if (header and i == 0) else CELL) for c in r] for i, r in enumerate(rows)]
+    t = Table(data, colWidths=[w * mm for w in widths], repeatRows=1 if header else 0)
+    st = [("GRID", (0, 0), (-1, -1), 0.4, GRID), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+          ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
+    if header:
+        st += [("BACKGROUND", (0, 0), (-1, 0), ACCENT)]
+        st += [("BACKGROUND", (0, i), (-1, i), LIGHT) for i in range(2, len(rows), 2)]
+    t.setStyle(TableStyle(st))
+    story.append(t)
+    story.append(Spacer(1, 8))
+
+
+def image(path, width_mm):
+    w, h = PILImage.open(path).size
+    return Image(str(path), width=width_mm * mm, height=width_mm * mm * h / w)
+
+
+def footer(c, doc):
+    c.saveState()
+    c.setFont("Helvetica", 8)
+    c.setFillColor(colors.grey)
+    c.drawString(18 * mm, 10 * mm, f"yolo-router project report  |  Ashwin Kuruvilla  |  {DATE}")
+    c.drawRightString(192 * mm, 10 * mm, f"Page {doc.page}")
+    c.restoreState()
+
+
+# ================= Title =================
+story.append(Spacer(1, 55 * mm))
+story.append(Paragraph("yolo-router", ParagraphStyle("T", parent=ss["Title"], fontSize=30, leading=38, spaceAfter=6, textColor=ACCENT)))
+story.append(Paragraph("A model router for YOLO26 object detection",
+                       ParagraphStyle("ST", parent=ss["Title"], fontSize=15, textColor=colors.HexColor("#333333"))))
+story.append(Spacer(1, 10 * mm))
+story.append(Paragraph("Project report: setup, experiments, router design and results, limitations and plan",
+                       ParagraphStyle("ST2", parent=B, alignment=TA_CENTER, fontSize=11)))
+story.append(Spacer(1, 30 * mm))
+story.append(Paragraph(f"Ashwin Kuruvilla<br/>BITS Pilani, Dubai Campus<br/>{DATE}",
+                       ParagraphStyle("AU", parent=B, alignment=TA_CENTER, fontSize=11, leading=16)))
+story.append(PageBreak())
+
+# ================= Summary + contents =================
+story.append(Paragraph("Summary", H1))
+callout("<b>Headline result.</b> A router that runs YOLO26-s on every image and escalates to YOLO26-l only when s "
+        "looks uncertain <b>matches always-m's accuracy at about 20% less compute</b> on 500 unseen COCO images "
+        "(mAP50-95 0.560 vs 0.559; 64 ms vs 81 ms per image, simulated; 61 ms vs 86 ms measured live on 100 images). "
+        "A bootstrap puts the accuracy gap at -0.002 (95% range -0.013 to +0.010): a statistical tie. "
+        "<b>All costs are from an M1 Mac</b>; the target hardware (Raspberry Pi 5 + AI HAT+ 2) will have different "
+        "cost ratios, so the router must be re-tuned there.")
+story.append(Paragraph("Contents", H2))
+for line in ["1. Project goal, scope and decisions", "2. How YOLO works (background)", "3. Environment setup",
+             "4. Early experiments: coco128, real photos, video", "5. Router design", "6. Router implementation",
+             "7. Evaluation method and baselines", "8. Router v1 results", "9. Target hardware: Raspberry Pi 5 + AI HAT+ 2",
+             "10. Limitations and known issues", "11. Plan and next steps",
+             "Appendix A: command cheat sheet", "Appendix B: where everything is"]:
+    P(line, SMALL)
+story.append(PageBreak())
+
+# ================= 1 =================
+story.append(Paragraph("1. Project goal, scope and decisions", H1))
+P("The professor's side already has YOLO object detection working. <b>Our job is the router</b>: a layer around "
+  "YOLO that decides, per image or video frame, which model size to run and how, to get the best accuracy for the "
+  "compute available.")
+story.append(Paragraph("Professor's decisions (4 Nov 2026)", H2))
+bullets(["Build the router. Primary aim: <b>pick the best-fitting model size per input to optimise accuracy vs cost</b>.",
+         "The router <b>may transform images</b> (tiling, resizing, enhancement) and <b>post-process outputs</b>. Further recommendations welcome.",
+         "Target hardware: <b>Raspberry Pi 5 + Raspberry Pi AI HAT+ 2</b> (Hailo-10H accelerator)."])
+story.append(Paragraph("Design decisions (7 Nov 2026)", H2))
+table([["Decision", "Choice", "Reason"],
+       ["Where to develop", "Mac now, deploy to the Pi later", "Fast iteration; detector kept behind a swappable interface"],
+       ["Escalation style", "A: run a cheap model first, then decide", "Decides from real evidence; routes more precisely than guessing from the raw image"],
+       ["Photo profile goal", "Lowest average cost while within 0.02 mAP50-95 of always-m", "No real-time deadline for photos"],
+       ["Video profile goal", "Best accuracy at a guaranteed 15 FPS (66.7 ms/frame)", "Frames arrive on a schedule"],
+       ["Video escalation", "Preferred: big model in the background + tracking. Fallback: big model every k frames + tracking", "Big models exceed the frame budget"],
+       ["Numbers", "All costs, thresholds and budgets in per-machine config", "Quantised Hailo models shift confidences and costs"]],
+      [32, 62, 76])
+
+# ================= 2 =================
+story.append(Paragraph("2. How YOLO works (background)", H1))
+story.append(Paragraph("Neural networks and CNNs", H2))
+P("A neural network is a large function with millions of adjustable <b>weights</b>. <b>Training</b> shows it labelled "
+  "examples, measures the error (the <b>loss</b>) and nudges every weight to reduce it, millions of times. "
+  "YOLO is a <b>convolutional neural network (CNN)</b>: early layers respond to edges and colours, middle layers to "
+  "parts (ears, wheels), deep layers to whole objects. Each layer also <b>shrinks the image</b> (640x640 input to "
+  "80x80, 40x40, 20x20 grids), so a distant object of ~18x26 pixels ends up smaller than one deep-layer cell, "
+  "which is why small objects are hard.")
+story.append(Paragraph("How boxes come out", H2))
+bullets(["Each grid cell predicts boxes for objects centred in it: 4 box numbers plus <b>80 class scores</b> (one per COCO class). The top score is the label; its value is the <b>confidence</b>.",
+         "Boxes below the confidence threshold (" + TT("conf") + ", default 0.25) are dropped.",
+         "<b>NMS (non-maximum suppression)</b> removes duplicates whose overlap (<b>IoU</b>, intersection over union) with a more confident box of the <i>same class</i> is too high.",
+         "Every image is resized so its long side is <b>640 pixels</b> first."])
+story.append(Paragraph("Model sizes", H2))
+P("The five sizes share one design but differ in <b>width</b> (pattern detectors per layer) and <b>depth</b> "
+  "(layers): n 2.4M parameters, s 9.5M, m 20.4M, and x roughly 20x n's file size. Bigger models learn more and finer "
+  "patterns: they separate look-alikes, recognise partly hidden objects and pick up small objects. They share the "
+  "same limits: only the <b>80 COCO classes</b>, a 640-pixel input, and same-class-only NMS.")
+
+# ================= 3 =================
+story.append(Paragraph("3. Environment setup", H1))
+table([["Choice", "Reason"],
+       ["Python 3.12.15 (Homebrew), not system 3.14.5", "ML libraries lag the newest Python."],
+       ["Virtual environment " + TT(".venv/"), "Project-only packages; nothing system-wide."],
+       ["Pinned " + TT("requirements.txt"), "ultralytics 8.4.189, torch 2.14.1, torchvision 0.29.1, opencv-python 5.0.0.93."],
+       [TT('device="mps"'), "Uses the M1 GPU through Apple's Metal Performance Shaders."],
+       ["Datasets in " + TT("~/datasets/"), "coco128 and COCO val2017 (5,000 images + labels, 806 MB) kept outside the repo."],
+       ["Git (backup: private GitHub repo BPDC-yolo, planned)", "Weights, outputs, videos and personal photos are gitignored."]],
+      [62, 108])
+
+# ================= 4 =================
+story.append(Paragraph("4. Early experiments: coco128, real photos, video", H1))
+story.append(Paragraph("coco128 (first look at accuracy)", H2))
+P(TT("yolo val") + " on coco128 (128 images, 929 objects) gave mAP50-95 of n 0.485, s 0.570, m 0.617: diminishing "
+  "returns, with bigger models mainly gaining <b>recall</b>. <b>Caveat:</b> coco128 images come from COCO's training "
+  "set, so these numbers are optimistic. Section 7 uses unseen COCO val2017 images instead.")
+story.append(Paragraph("Ten real photos (trialpers/), n vs m vs x, verified by hand", H2))
+table([["Failure type", "Example", "Fixed by a bigger model?"],
+       ["Look-alikes", "bronze dog statue: n 'horse 0.81', m 'dog 0.64', x 'dog 0.85'", "Yes"],
+       ["Hidden / overlapping objects", "back row of a group: n 0.33-0.38, x >= 0.83", "Yes, far more confident"],
+       ["Small / distant objects", "crowd (7-10 of hundreds found); distant horses", "Partly"],
+       ["Duplicate boxes", "one corgi as 'dog' + 'cat'; one car as 'car' + 'truck'", "<b>No</b>, every size"],
+       ["Objects outside the 80 classes", "tape -> cup, charger -> mouse, watch -> knife", "<b>No</b>, bigger is more confident in the wrong class"]],
+      [42, 78, 50])
+imgs = [image(PROJ / f"runs/detect/predict-{n}/dog_statue_bronze.jpg", 50) for n in (2, 3, 4)]
+figt = Table([imgs, [Paragraph(c, CAP) for c in ["n: horse 0.81", "m: dog 0.64 (+ horse 0.26)", "x: dog 0.85"]]], colWidths=[56 * mm] * 3)
+figt.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+story.append(KeepTogether([figt, Paragraph("Figure 1: the same statue through three model sizes.", CAP), Spacer(1, 8)]))
+story.append(Paragraph("Video speed, and the timing trap", H2))
+P("Two Pexels clips were downscaled to 720x1280: <b>simple</b> (empty office, 268 frames) and <b>cluttered</b> "
+  "(film set with people, 912 frames). The first " + TT("video.py") + " used Ultralytics' reported inference time, "
+  "which <b>under-counts on Apple's GPU</b> because work runs asynchronously: the timer stops before the GPU finishes. "
+  "Since 7 Nov, " + TT("video.py") + " uses the router's " + TT("detect()") + " interface, which waits for the GPU:")
+table([["Clip", "Model", "Old reported ms/frame", "<b>Real ms/frame</b>", "Real FPS", "Detections/frame"],
+       ["simple", "n", "7.5", "25.0", "40", "5.3"],
+       ["simple", "x", "21.4", "153.9", "6.5", "9.6"],
+       ["cluttered", "n", "7.5", "23.0", "43", "5.4"],
+       ["cluttered", "x", "19.9", "154.8", "6.5", "6.8"]], [24, 18, 38, 30, 24, 36])
+P("Only n (and s, see section 7) fit a 15 FPS budget on the Mac. The detection gap between n and x was larger in "
+  "the office (lots of small keyboards and mice) than on the film set (large, close people): <b>small objects, not "
+  "scene busyness, separate the model sizes</b>.")
+
+# ================= 5 =================
+story.append(Paragraph("5. Router design", H1))
+code("image -> FIRST MODEL -> uncertainty score -> low:  keep its result\n"
+     "                                          -> high: bigger model (or tile)\n"
+     "        -> clean up -> result + log entry")
+bullets(["<b>First pass:</b> a cheap model runs on every input. Its output tells us how hard the input is.",
+         "<b>Uncertainty score:</b> computed from the first model's own output with cheap maths (it must run on the Pi's CPU): counts of middling (0.25-0.5) and weak (0.1-0.25) confidence boxes, small boxes, and overlapping boxes with different classes.",
+         "<b>Escalate</b> by thresholds to a bigger model, within the profile's budget.",
+         "<b>Log</b> every decision, as tuning data and as training data for a learned router later.",
+         "<b>Video:</b> decide every few frames with stickiness; use the previous frame as a free hint; run the big model in the background and carry its labels forward with tracking."])
+story.append(Paragraph("Why 'first model, then decide' (style A) and not 'guess from the image' (style B)", H2))
+P("Style A pays for the first model twice on escalated images, but routes from real evidence. Style B costs one run, "
+  "but guesses from brightness or clutter, which is rough in both directions: it silently loses accuracy and wastes "
+  "compute. With a cost goal, routing precision matters more than the double payment. A known blind spot of style A "
+  "is <b>confident mistakes</b> (n's 'horse 0.81' looks certain and would not be escalated).")
+
+# ================= 6 =================
+story.append(Paragraph("6. Router implementation", H1))
+table([["File", "Purpose"],
+       [TT("yolo_router/backends.py"), "The " + TT("detect(image, model)") + " interface. UltralyticsBackend (.pt, Mac) times with a real clock and waits for the GPU. HailoBackend is a placeholder for the Pi (.hef)."],
+       [TT("yolo_router/detections.py"), "One standard result format (boxes, confidences, classes, real ms) returned by every backend."],
+       [TT("yolo_router/router.py"), "Router: first model, uncertainty features and scores, threshold levels, warm-up, decision log."],
+       [TT("yolo_router/evaluate.py"), "mAP scoring for any Detections, matching Ultralytics' validator (greedy matching at IoU 0.50-0.95)."],
+       [TT("configs/mac.yaml") + ", " + TT("pi.yaml"), "Per-machine models, measured costs, thresholds, router policy and profile targets."],
+       [TT("benchmark.py"), "Measures real per-model cost on this machine for the config."],
+       [TT("evaluate_models.py"), "Scores fixed models on labelled data and caches every detection; builds disjoint test sets."],
+       [TT("tune_router.py"), "Simulates hundreds of router policies from the cache, picks the cheapest reaching the target, checks it on the test set, plots accuracy vs cost."],
+       [TT("video.py") + ", " + TT("detect.py"), "Video timing (now honest) and photo viewing tools."]],
+      [52, 118])
+P("A key choice: the <b>same</b> " + TT("features()") + "/" + TT("score()") + " code drives the live router and the "
+  "offline simulation, so tuned numbers describe live behaviour. Checked: live and simulated decisions agreed on "
+  "30/30 images.")
+code('''
+SCORES = {"mid_low": lambda f: f["n_mid"] + 0.5 * f["n_low"], ...}   # candidate uncertainty scores
+
+def route(self, image):
+    dets  = self.detector.detect(image, first)          # e.g. "s"
+    s     = score(features(dets, cfg), cfg)              # how unsure is it?
+    model = choose_model(s, cfg)                         # highest threshold level reached, or None
+    if model: dets = self.detector.detect(image, model)  # escalate, e.g. to "l"
+    return dets                                          # + score, decision, real ms in dets.extra
+''')
+
+# ================= 7 =================
+story.append(Paragraph("7. Evaluation method and baselines", H1))
+bullets(["<b>Data:</b> COCO val2017 (images the models were not trained on). A <b>tuning set</b> of 500 images chooses the router's settings; a disjoint <b>test set</b> of 500 (zero overlap) checks them.",
+         "<b>Accuracy:</b> mAP50-95 with predictions at conf 0.001 (as " + TT("yolo val") + " does). Harness check on coco128: n 0.471 / m 0.609 vs " + TT("yolo val") + " 0.485 / 0.617, consistently ~0.01 lower (single-image vs batched preprocessing), fine for comparisons.",
+         "<b>Cost:</b> real wall-clock ms per image, medians over 100 COCO images x 2 runs (" + TT("benchmark.py") + ").",
+         "<b>Simulation:</b> every model's detections on every image are cached, so any routing policy's accuracy and cost can be computed in milliseconds."])
+table([["Model", "Cost (ms)", "Tuning set mAP50-95", "Test set mAP50-95"],
+       ["n", "26.0", "0.406", "0.446"],
+       ["s", "36.9", "0.462", "0.519"],
+       ["m", "80.6", "0.531", "0.559"],
+       ["l", "103.8", "0.541", "0.580"],
+       ["x", "185.0", "0.566", "0.601"]], [30, 30, 55, 55])
+P("The test set happens to be easier (every model scores higher), so comparisons are only made <b>within</b> a set. "
+  "Targets: tuning 0.531 - 0.02 = <b>0.511</b>; test 0.559 - 0.02 = <b>0.539</b>.")
+story.append(Paragraph("How much could a perfect router gain?", H2))
+P("An 'oracle' that knows, per image, the cheapest model doing (nearly) as well as the best gives an upper bound. On "
+  "the tuning set nano alone was as good as every bigger model on <b>147/500 images (29%)</b>. Reaching the target "
+  "with perfect decisions costs ~53-65 ms if only the chosen model ran, or ~65-81 ms as a first-model-then-escalate "
+  "cascade: <b>at most ~15-20% cheaper than always-m on Mac costs</b>, because the first model's cost is paid again "
+  "on every escalated image.")
+
+# ================= 8 =================
+story.append(Paragraph("8. Router v1 results", H1))
+table([["Router", "Tuning set", "Test set (unseen)", "Verdict"],
+       ["n first, escalate to m (score >= 2) or l (>= 10)", "0.513 @ 72.6 ms", "<b>0.530 @ 71.4 ms</b> (target 0.539)", "<b>Fails</b>: overfitted the tuning set"],
+       ["<b>s first, escalate to l when mid_low score >= 5.65</b>", "0.513 @ 68.0 ms", "<b>0.560 @ 64.3 ms</b> (target 0.539)", "<b>Passes</b>: same accuracy as m, ~20% cheaper"],
+       ["Always m (reference)", "0.531 @ 80.6 ms", "0.559 @ 80.6 ms", ""]],
+      [52, 30, 46, 42])
+bullets(["The chosen router escalated <b>132/500</b> test images (26%) to l and kept s's answer for the rest.",
+         "<b>Live check</b> (real clock, 100 test images): router mean 61 ms (median 42 ms) vs always-m 86 ms.",
+         "<b>Bootstrap</b> (300 resamples of the test set): router minus always-m = -0.002 mAP, 95% range [-0.013, +0.010]; the router stayed within the 0.02 target in 100% of resamples. Conclusion: a tie in accuracy, at lower cost.",
+         "<b>Why s first wins on the Mac:</b> s costs only ~11 ms more than n but is far more accurate (0.462 vs 0.406), so far fewer images need the expensive second run. This depends on hardware cost ratios.",
+         "The uncertainty score that won is the simplest one: middling-confidence boxes plus half-weighted weak boxes. The 'small objects' score was useless."])
+story.append(KeepTogether([image(PROJ / "runs/router/pareto_tune.png", 150),
+                           Paragraph("Figure 2: accuracy vs average cost on the tuning set. Grey: simulated router policies. "
+                                     "Blue: always one model. Star: chosen policy. The router helps between s and m; above m, "
+                                     "plain l or x is better.", CAP), Spacer(1, 8)]))
+
+# ================= 9 =================
+story.append(Paragraph("9. Target hardware: Raspberry Pi 5 + AI HAT+ 2", H1))
+bullets(["The Pi 5 has a GPU (VideoCore VII), but it is for graphics; PyTorch cannot use it, and the CPU alone runs YOLO at only a few FPS.",
+         "The <b>AI HAT+ 2</b> adds a <b>Hailo-10H NPU</b> (40 TOPS INT4, 8 GB on-board RAM, PCIe). The router logic runs on the Pi's CPU; YOLO runs on the NPU.",
+         "The NPU cannot run .pt files. Each model is compiled to a <b>.hef</b> file, for one fixed input size."])
+story.append(Paragraph("Three machines", H2))
+code('''
+ Mac (develop, .pt) --push--> GitHub --clone--> lab x86 Linux PC (compiles .hef, DFC v5.x)
+                                    --clone--> Pi 5 + AI HAT+ 2 (router + .hef)
+ lab PC --scp .hef files--> Pi
+''')
+bullets(["Export with " + TT('model.export(format="hailo")') + " (supported by the installed ultralytics 8.4.189), then compile on the lab's <b>x86_64 Linux</b> PC; it cannot run on the Mac or the Pi.",
+         "Compilation <b>quantises</b> to 8-bit integers (Ultralytics: YOLO26n keeps ~93% of mAP50; lower conf by ~0.05) using ~1,024 representative calibration images.",
+         "The lab PC is only needed when models change (new size, fine-tune, new input size). Router code goes straight to the Pi via GitHub.",
+         "Implications: per-model costs and thresholds must be re-measured on the Pi; whether several models can stay loaded at once (cheap switching) and whether l/x compile well is unverified; tiling is favoured over larger input sizes because each .hef has a fixed size."])
+
+# ================= 10 =================
+story.append(Paragraph("10. Limitations and known issues", H1))
+callout("<b>Most important:</b> all cost results are from the M1 Mac. The 20% saving depends on the Mac's cost ratios "
+        "(especially s being almost as cheap as n). The Hailo-10H's ratios could be very different, and quantisation "
+        "shifts exactly the middling confidences the router counts. Treat the result as 'the method works', not 'the "
+        "router saves 20%', until re-measured on the Pi.", CAUTION)
+table([["Issue", "Impact", "Plan"],
+       ["Test set consulted more than once (n-first vs s-first, old vs new costs)", "Mild optimism. s-first also won on the tuning set alone, so the choice stands.", "Final numbers on a third, untouched set (~4,000 unused COCO images)."],
+       ["Only COCO-style images", "Thresholds may not transfer to the professor's domain.", "Re-tune on labelled domain data when available."],
+       ["500-image sets", "~+/-0.01 mAP noise; can't separate policies closer than that.", "Larger final evaluation set."],
+       ["Hand-made uncertainty scores; coarse threshold search", "Routing could be more precise.", "Learned score (router v2) from logs."],
+       ["Escalation re-reads and re-resizes the image", "Small on the Mac; could matter on the Pi's CPU.", "Reuse the preprocessed image."],
+       ["Router can't reach x-level accuracy", "Above m, plain l/x beat it.", "Fine for the current target."],
+       ["Harness ~0.01 below " + TT("yolo val"), "Only matters when comparing with official figures.", "Root-cause if needed."],
+       ["Fixed on 7 Nov", TT("video.py") + " timing under-counted on MPS.", "Now uses " + TT("detect()") + "; honest numbers in section 4."]],
+      [52, 62, 56])
+
+# ================= 11 =================
+story.append(Paragraph("11. Plan and next steps", H1))
+table([["Step", "Status", "Work"],
+       ["1. Foundation", "Done", "detect() interface, configs, honest timing, benchmark."],
+       ["2. Evaluation harness", "Done", "COCO baselines, caching, disjoint tuning/test sets, oracle."],
+       ["3. Photo router v1", "Done", "s-first cascade; matches m at ~20% less cost on unseen images (Mac)."],
+       ["4. Video router", "Next", "15 FPS budget; first model every frame; big model in background + tracking (fallback: every k frames)."],
+       ["5. Output cleanup", "To test", "Cross-class duplicate removal and per-class thresholds; measure first (may lower mAP)."],
+       ["6. Router v2", "Later", "Learned uncertainty score from decision logs."],
+       ["7. Pi deployment", "Needs hardware", "Compile .hef on the lab PC, write HailoBackend, benchmark and re-tune on the Pi."]],
+      [36, 26, 108])
+story.append(Paragraph("Open questions for the professor", H2))
+bullets(["Is the hardware available (Pi 5, AI HAT+ 2, camera)? Is the Hailo compiler installed on the lab PC, and can it be reached remotely?",
+         "What is the application (live camera, recorded video, photo batches), and the real speed requirement?",
+         "Is there labelled data from the target domain (also needed for calibration)?",
+         "How will success be judged (cost at fixed accuracy, accuracy at fixed cost, latency)?"])
+
+# ================= Appendices =================
+story.append(PageBreak())
+story.append(Paragraph("Appendix A: command cheat sheet", H1))
+code('''
+cd ~/yolo-router && source .venv/bin/activate           # every new terminal
+
+python detect.py --model n --source trialpers/           # boxes on photos, opens Preview
+python video.py --source videos/cluttered.mp4 --model x  # honest video timing + annotated copy
+python benchmark.py --source ~/datasets/coco/val2017 --limit 100 --reps 2   # real per-model cost
+
+python evaluate_models.py --dataset coco --n-images 500                    # tuning set
+python evaluate_models.py --dataset coco --n-images 500 --seed 1 \\
+       --exclude runs/eval/coco_500_seed0.pkl --tag test                    # disjoint test set
+python tune_router.py --tune runs/eval/coco_500_seed0.pkl \\
+       --test runs/eval/coco_500_seed1_test.pkl                             # tune + check router
+''')
+story.append(Paragraph("Appendix B: where everything is", H1))
+table([["What", "Location"],
+       ["Code repository", "~/yolo-router (git, branch main); backup planned as a private GitHub repo, BPDC-yolo"],
+       ["Router package / configs", "yolo_router/, configs/mac.yaml, configs/pi.yaml"],
+       ["Notes and design decisions", "README.md"],
+       ["This report", "docs/yolo-router_report.pdf, built by docs/make_report.py"],
+       ["COCO val2017", "~/datasets/coco/ (val2017/ + annotations/instances_val2017.json)"],
+       ["Cached detections", "runs/eval/coco_500_seed0.pkl (tuning), coco_500_seed1_test.pkl (test)"],
+       ["Router plot", "runs/router/pareto_tune.png"],
+       ["Test photos / videos", "trialpers/, videos/ (both gitignored)"]],
+      [45, 125])
+
+doc = SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
+                        bottomMargin=18 * mm, title="yolo-router project report", author="Ashwin Kuruvilla")
+doc.build(story, onFirstPage=lambda c, d: None, onLaterPages=footer)
+print("wrote", OUT)

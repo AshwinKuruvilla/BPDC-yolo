@@ -145,6 +145,7 @@ Open the `yolo-router` folder, open `detect.py`, and click ▶ (top right). If a
 - `smoke_test.py`: runs `yolo26n.pt` on Ultralytics' bus.jpg with MPS. Expected result: 1 bus (0.88) and 4 people (0.87, 0.86, 0.85, 0.65). Saves `bus_annotated.jpg`.
 - `detect.py`: `python detect.py [--model yolo26n.pt] [--source path] [--conf 0.25] [--no-open]`. Prints every detection (class, confidence, pixel box), saves annotated images to `runs/detect/predict-N`, and opens them in Preview. Defaults: yolo26m on `trialpers/`. Not committed yet.
 - `.vscode/settings.json`: points VS Code at `.venv`. The global VS Code setting points at /usr/local/bin/python3 (3.14). VS Code's Python extension is the 2026 "Python Environments" version, where "Select Interpreter" is replaced by "Python: Set Project Environment". Terminals (in VS Code, this app or macOS Terminal) may not auto-activate, so `source .venv/bin/activate` is the reliable fix.
+- `docs/`: `yolo-router_report.pdf` (project report) and `make_report.py`, which builds it (needs reportlab in a separate env; see the file header).
 - `.gitignore`: .venv, `__pycache__`, `*.pt`, `runs/`, `.DS_Store`.
 - Git repo on `main` with one initial commit. `bus.jpg` and `bus_annotated.jpg` are committed; images may need to be kept out of git later.
 
