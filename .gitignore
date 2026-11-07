@@ -17,3 +17,6 @@ runs/
 *.mp4
 *.mov
 *.avi
+
+# Personal test photos (keep out of git)
+trialpers/

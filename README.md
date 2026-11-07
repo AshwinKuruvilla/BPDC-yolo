@@ -1,0 +1,159 @@
+# yolo-router
+
+Computer vision project with a professor at BITS Pilani Dubai. The professor's side already has YOLO detection working. **Our job is the router**: a layer around YOLO that picks the model and settings per image to save compute, and also raises accuracy (escalating to a bigger model when results look uncertain, removing duplicate boxes, per-class thresholds, tiling for small objects, checking doubtful boxes, logging hard cases). The professor's exact setup is **not known yet** (as of 2026-10-26), so the router is built against local Ultralytics YOLO26 (n / s / m / l / x) as a stand-in.
+
+**Professor's decisions (2026-11-04):**
+- Start building the router. Main aim: pick the best-fitting model size per input to optimise **accuracy vs cost**.
+- The router **may** transform images (tiling, resizing, enhancement) and post-process results. Other recommendations are welcome.
+- Target hardware: **Raspberry Pi 5 + Raspberry Pi AI HAT+ 2** (Hailo-10H NPU, 40 TOPS INT4, 8 GB on-board RAM, PCIe). Models must be compiled to Hailo **HEF** files: `model.export(format="hailo")` (available in ultralytics 8.4.189), compiled with Hailo Dataflow Compiler **v5.x** (the one for Hailo-10H; v3.x is for Hailo-8/8L). **Compilation needs an x86_64 Linux machine**, not the M1 Mac or the Pi. Quantisation to INT8 costs some accuracy (Ultralytics: YOLO26n keeps ~93% of mAP50; lower `conf` by ~0.05). Calibration needs ~1,024 representative images.
+- Consequence: Mac timings don't transfer to the Pi, so the router's cost model must be measured on the Pi itself. Keep the detector behind an interface so `.pt` (Mac) and `.hef` (Pi) backends are swappable.
+
+## Router design decisions (2026-11-07)
+- Develop on the Mac, deploy to the Pi later. Workflow: Mac (develop, `.pt`) → GitHub → lab x86 Linux PC (compile `.hef` with Hailo DFC v5.x; the lab has one) → `scp` `.hef` to the Pi → Pi runs router + `.hef`. The Linux PC is only needed when models change (new size, fine-tune, new input size; each `.hef` has a fixed input size, which favours tiling over changing imgsz).
+- **Escalation style A (cascade):** always run nano first, compute an uncertainty score from nano's output (mid-confidence boxes, cross-class overlaps, many small boxes, crowding), then accept or escalate (bigger model or tiling), then clean up (agnostic NMS, per-class thresholds). Log every decision for tuning and a later learned router (v2). Known blind spot: confident mistakes (e.g. nano's "horse 0.81" on the statue).
+- **Two profiles, same pipeline:**
+  - **Video:** maximise accuracy within a time budget (target FPS). Decide every N frames with stickiness, and use the previous frame's result as a free hint. If the big model exceeds the budget, options are a mid-size model, running big every k frames with tracking, or running big in the background.
+  - **Photos:** minimise average cost while meeting a target accuracy (relative to an always-one-model baseline).
+- All thresholds, costs and budgets live in per-machine config (Mac vs Pi); nothing hard-coded, since quantised `.hef` models shift confidences.
+- Evaluate against always-n / always-m / always-x and an oracle "perfect router" (accuracy vs average cost).
+- Input type (video vs photos) is not yet confirmed with the professor, so both are supported.
+- **Starting targets (config values, adjustable):** photo profile = within ~2% of always-m's mAP at the lowest average cost. Video profile = guaranteed **15 FPS** (66 ms per frame).
+- **Video escalation:** preferred is **option 3**: nano on every frame, big model in the background on occasional frames, its results merged in via object tracking (Ultralytics `model.track()`). Fallback is **option 2**: big model every k frames, alternating, with tracking. Both need tracking because the big model's result arrives frames late. Whether the Hailo-10H can run nano and a big model concurrently is unverified and must be tested on the Pi.
+
+
+## How to run (copy-paste)
+
+**Always first, in every new terminal.** This switches to the project and activates the venv. The prompt should then show `(.venv)`.
+```bash
+cd ~/yolo-router && source .venv/bin/activate
+```
+Check that it worked (it should print a path ending in `yolo-router/.venv/bin/python`):
+```bash
+which python
+```
+
+### See boxes on your own photos: `detect.py`
+Default: yolo26m on everything in `trialpers/`. Prints every detection, then opens the boxed images in Preview (use the arrow keys to flip through them).
+```bash
+python detect.py
+```
+Pick a model size (n = fastest/least accurate … x = slowest/most accurate):
+```bash
+python detect.py --model yolo26n.pt
+```
+```bash
+python detect.py --model yolo26s.pt
+```
+```bash
+python detect.py --model yolo26l.pt
+```
+```bash
+python detect.py --model yolo26x.pt
+```
+One image only:
+```bash
+python detect.py --source trialpers/desk_laptop_phone_clutter.jpg
+```
+Only keep confident boxes (default is 0.25):
+```bash
+python detect.py --conf 0.5
+```
+Don't open Preview (just print and save):
+```bash
+python detect.py --no-open
+```
+Options combine, e.g. `python detect.py --model yolo26x.pt --source trialpers/dog_statue_bronze.jpg --conf 0.4`. Full list: `python detect.py --help`.
+
+### Time a model on a video: `video.py`
+Prints frames, honest average detect ms/frame, ~FPS, whole-loop time, detections/frame and whether it fits the 15 FPS budget. Saves an annotated copy to `runs/video/<clip>_<model>.mp4`. It uses the `detect()` interface, so it works with any backend (`--config pi` later). `--model` takes `yolo26x.pt` or just `x`; `--no-save` skips writing the video. Clips live in `videos/` (git ignores them): `simple.mp4` is an empty office, `cluttered.mp4` is a film set with people. Both are 720×1280 copies of 4K Pexels clips.
+```bash
+python video.py --source videos/simple.mp4
+```
+```bash
+python video.py --source videos/cluttered.mp4 --model x
+```
+**History:** the first version used Ultralytics' `r.speed["inference"]`, which under-counts on MPS because the GPU runs asynchronously (x reported ~20 ms but really took ~158). Fixed on 2026-11-07: real timing on simple.mp4 is now n 25.0 ms (40 FPS) and x 153.9 ms (6.5 FPS).
+
+### Router foundation (step 1) and evaluation (step 2)
+`yolo_router/` is the router's package. `backends.py` holds the `detect(image, model)` interface (Ultralytics `.pt` on the Mac; a Hailo `.hef` placeholder for the Pi) with honest wall-clock timing (it waits for the GPU). `detections.py` is the standard result format. `evaluate.py` does mAP scoring matching Ultralytics'. `config.py` plus `configs/mac.yaml` / `configs/pi.yaml` hold all per-machine settings, costs and targets.
+
+Measure each model's real cost on this machine (paste the result into the config's `costs_ms`):
+```bash
+python benchmark.py
+```
+Score fixed models on labelled data. Detections are cached in `runs/eval/` so router policies can be simulated offline:
+```bash
+python evaluate_models.py --dataset coco --n-images 500
+```
+```bash
+python evaluate_models.py --dataset coco128 --n-images 0
+```
+COCO val2017 lives in `~/datasets/coco/` (`val2017/` images and `annotations/instances_val2017.json`). On coco128 the harness gives n 0.471 / m 0.609 mAP50-95 vs `yolo val`'s 0.485 / 0.617: consistently slightly lower (single-image vs batched preprocessing), fine for comparisons.
+
+### Photo router v1 (step 3)
+`yolo_router/router.py`: run `first` (s), compute an uncertainty score from its detections, and escalate to a bigger model by threshold. All settings are in the config's `router:` section. Tune offline from cached detections, then check once on the separate test set:
+```bash
+python evaluate_models.py --dataset coco --n-images 500 --seed 1 --exclude runs/eval/coco_500_seed0.pkl --tag test
+```
+```bash
+python tune_router.py --tune runs/eval/coco_500_seed0.pkl --test runs/eval/coco_500_seed1_test.pkl
+```
+Plot: `runs/router/pareto_tune.png`. **Result (2026-11-07):** on 500 unseen COCO images, the router (s first, escalate to l when mid_low score >= 5.65) gets **0.560 mAP50-95 at 64.3 ms vs always-m 0.559 at 80.6 ms** (~20% cheaper, same accuracy). Live wall-clock on 100 test images: 61 ms vs 86 ms. An n-first router passed tuning but **failed** the test set (0.530 < 0.539), which is why the separate test set matters. The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All of this uses Mac costs, so re-tune with Pi costs.
+
+### Check the setup still works: `smoke_test.py`
+Runs yolo26n on the bus photo. It should find 1 bus and 4 people, and it saves `bus_annotated.jpg`.
+```bash
+python smoke_test.py
+```
+
+### Score a model's accuracy on coco128: `yolo val`
+Prints precision, recall and mAP (the "all" row is the summary). Change `yolo26n` to s / m / l / x.
+```bash
+yolo val model=yolo26n.pt data=coco128.yaml device=mps
+```
+
+### Ultralytics' own predict command (same as detect.py, without the printout)
+```bash
+yolo predict model=yolo26n.pt source=trialpers/ device=mps save=True
+```
+Paths with `~` don't work after `=`. Use `$HOME` instead, e.g. `source=$HOME/datasets/coco128/images/train2017`.
+
+### Where results go
+Each run makes a new folder in `runs/detect/` (`predict`, `predict-2`, …, `val`, `val-2`, …). The terminal's last line says which. Open them all with:
+```bash
+open runs/detect
+```
+
+### Live webcam
+Press `q` in the window to stop.
+```bash
+yolo predict model=yolo26n.pt source=0 device=mps show=True
+```
+
+### In VS Code
+Open the `yolo-router` folder, open `detect.py`, and click ▶ (top right). If a VS Code terminal doesn't show `(.venv)`, run the "Always first" command above.
+
+## Environment (set up 2026-10-25)
+- Machine: M1 MacBook. Default system Python is 3.14.5 (python.org installer); leave it alone.
+- Project Python: 3.12.15 from Homebrew (`/opt/homebrew/bin/python3.12`). Chosen because ML libraries lag the newest Python. Homebrew 3.11.15 is also installed.
+- Virtual environment: `.venv/` in this folder. Activate with `cd ~/yolo-router && source .venv/bin/activate`.
+- Key packages: ultralytics 8.4.189, torch 2.14.1, torchvision 0.29.1. Everything is pinned in `requirements.txt`; rebuild with `pip install -r requirements.txt`.
+- GPU: `torch.backends.mps.is_available()` is True. Use `device="mps"`.
+- Ultralytics' global setting `datasets_dir` is `~/datasets` (fixed 2026-10-26; it had still pointed at the old Downloads path). Check with `yolo settings`. `coco128` lives in `~/datasets/coco128`.
+
+## Files
+- `smoke_test.py`: runs `yolo26n.pt` on Ultralytics' bus.jpg with MPS. Expected result: 1 bus (0.88) and 4 people (0.87, 0.86, 0.85, 0.65). Saves `bus_annotated.jpg`.
+- `detect.py`: `python detect.py [--model yolo26n.pt] [--source path] [--conf 0.25] [--no-open]`. Prints every detection (class, confidence, pixel box), saves annotated images to `runs/detect/predict-N`, and opens them in Preview. Defaults: yolo26m on `trialpers/`. Not committed yet.
+- `.vscode/settings.json`: points VS Code at `.venv`. The global VS Code setting points at /usr/local/bin/python3 (3.14). VS Code's Python extension is the 2026 "Python Environments" version, where "Select Interpreter" is replaced by "Python: Set Project Environment". Terminals (in VS Code, this app or macOS Terminal) may not auto-activate, so `source .venv/bin/activate` is the reliable fix.
+- `.gitignore`: .venv, `__pycache__`, `*.pt`, `runs/`, `.DS_Store`.
+- Git repo on `main` with one initial commit. `bus.jpg` and `bus_annotated.jpg` are committed; images may need to be kept out of git later.
+
+## Plan / next steps
+1. Quick comparison on `coco128` (128 labelled COCO images, ~7 MB, downloaded automatically by Ultralytics):
+   `yolo val model=yolo26n.pt data=coco128.yaml device=mps`, then repeat with s / m.
+2. Write a comparison script that runs every model size and prints a table: model, mAP, average ms per image, objects found. For fair timing, skip the first (warm-up) image on MPS and use the same image size and confidence threshold for every model.
+3. For real numbers, use the COCO **2017 Val** set (5K images, 1 GB) plus **2017 Train/Val annotations** (~241 MB) from the COCO site. Don't use the test sets: their labels aren't public, so mAP can't be computed.
+4. Keep datasets outside the repo, e.g. `~/datasets/`.
+5. Alternative quick visual check: `yolo predict model=yolo26n.pt source=images/ device=mps save=True`. Results go to `runs/detect/predict*`. Use JPG or PNG; iPhone HEIC photos may not load.
+
+Step 1 done (2026-10-26) on coco128, mAP50-95: n 0.485, s 0.570, m 0.617 (inference ~15 / 22 / 46 ms per image; timings noisy). Also ran n / m / x on 10 trial photos in `trialpers/`. Pending options: step 2 timing script (timings so far are noisy), s / l on trialpers, imgsz=1280 for small objects, or an open-vocabulary model (YOLO-World / YOLOE) for non-COCO objects like tape.

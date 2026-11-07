@@ -1,0 +1,6 @@
+{
+    // Use this project's virtual environment (overrides the global /usr/local/bin/python3 setting).
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    // Auto-activate .venv in new VS Code terminals.
+    "python.terminal.activateEnvironment": true
+}
