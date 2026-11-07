@@ -1,0 +1,22 @@
+# Settings for the Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H). Placeholder until the hardware is set up.
+backend: hailo
+
+# Compiled on the lab's x86 Linux PC (Hailo DFC v5.x), copied to the Pi with scp.
+# Each .hef is compiled for one fixed input size.
+models:
+  n: models/yolo26n.hef
+  s: models/yolo26s.hef
+  m: models/yolo26m.hef
+
+imgsz: 640
+conf: 0.20   # Ultralytics suggests ~0.05 lower than usual for quantised YOLO26 on Hailo; tune on the Pi
+iou: 0.7
+
+costs_ms: {}  # measure on the Pi with benchmark.py
+
+profiles:
+  photo:
+    reference_model: m
+    max_map_drop: 0.02
+  video:
+    target_fps: 15

@@ -1,0 +1,101 @@
+"""The detect() interface. The router only ever calls detector.detect(image, model) and gets a
+Detections back, so moving from the Mac to the Raspberry Pi means swapping the backend, not
+rewriting the router.
+
+    Mac:  UltralyticsBackend  - runs .pt files with PyTorch on the M1 GPU (device="mps")
+    Pi:   HailoBackend        - will run compiled .hef files on the Hailo-10H (not written yet)
+"""
+
+import time
+from abc import ABC, abstractmethod
+
+import numpy as np
+
+from .detections import Detections
+
+
+class Detector(ABC):
+    """Base class every backend follows."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.model_files = cfg["models"]          # short name -> file, e.g. {"n": "yolo26n.pt"}
+
+    @abstractmethod
+    def detect(self, image, model, conf=None):
+        """Run `model` (a short name like "n") on `image` (a BGR numpy array, as from cv2.imread)
+        and return Detections. conf overrides the config's default confidence threshold."""
+
+    @abstractmethod
+    def warmup(self, model):
+        """Load the model and run it once so one-off setup cost doesn't land on real frames."""
+
+
+class UltralyticsBackend(Detector):
+    """Runs Ultralytics .pt models with PyTorch. Used on the Mac."""
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        self.device = cfg.get("device", "cpu")
+        self.imgsz = cfg.get("imgsz", 640)
+        self.default_conf = cfg.get("conf", 0.25)
+        self.iou = cfg.get("iou", 0.7)
+        self._loaded = {}                         # models stay in memory once used
+
+    def _model(self, name):
+        if name not in self._loaded:
+            from ultralytics import YOLO
+            self._loaded[name] = YOLO(self.model_files[name])
+        return self._loaded[name]
+
+    def _sync(self):
+        # The Apple GPU runs work asynchronously, so a timer can stop before the work is done
+        # (this is what made Ultralytics' own timing under-report). Waiting here makes the clock honest.
+        if self.device == "mps":
+            import torch
+            torch.mps.synchronize()
+
+    def detect(self, image, model, conf=None):
+        m = self._model(model)
+        start = time.perf_counter()
+        r = m.predict(image, device=self.device, imgsz=self.imgsz,
+                      conf=self.default_conf if conf is None else conf,
+                      iou=self.iou, verbose=False)[0]
+        self._sync()
+        b = r.boxes
+        dets = Detections(
+            xyxy=b.xyxy.cpu().numpy().astype(np.float32),
+            conf=b.conf.cpu().numpy().astype(np.float32),
+            cls=b.cls.cpu().numpy().astype(int),
+            names=r.names,
+            model=model,
+            ms=0.0,
+            image_shape=tuple(r.orig_shape),
+        )
+        dets.ms = (time.perf_counter() - start) * 1000  # includes pre/post-processing: the real cost
+        return dets
+
+    def warmup(self, model):
+        self.detect(np.zeros((640, 640, 3), dtype=np.uint8), model)
+
+
+class HailoBackend(Detector):
+    """Placeholder for the Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H).
+
+    Will load compiled .hef files (one per model size, compiled on the lab's x86 Linux PC with
+    Hailo DFC v5.x) and run them on the NPU, returning the same Detections format.
+    """
+
+    def detect(self, image, model, conf=None):
+        raise NotImplementedError("HailoBackend is written once the Pi + AI HAT+ 2 are available.")
+
+    def warmup(self, model):
+        raise NotImplementedError("HailoBackend is written once the Pi + AI HAT+ 2 are available.")
+
+
+BACKENDS = {"ultralytics": UltralyticsBackend, "hailo": HailoBackend}
+
+
+def make_detector(cfg):
+    """Build the backend named in the config (cfg["backend"])."""
+    return BACKENDS[cfg["backend"]](cfg)

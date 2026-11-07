@@ -1,0 +1,27 @@
+# Settings for developing on the M1 MacBook.
+backend: ultralytics
+device: mps
+
+# Short name -> weights file. The router refers to models by short name only.
+models:
+  n: yolo26n.pt
+  s: yolo26s.pt
+  m: yolo26m.pt
+  l: yolo26l.pt
+  x: yolo26x.pt
+
+imgsz: 640
+conf: 0.25   # default confidence threshold for detections the router sees
+iou: 0.7     # NMS overlap threshold
+
+# Real wall-clock ms per image for each model, measured on THIS machine by benchmark.py.
+# The router uses these as the "cost" of each model. Fill in from benchmark.py output.
+# Measured 2026-11-07 on trialpers/ (10 photos, some very large), medians, while a download ran: re-measure.
+costs_ms: {n: 30.3, s: 36.9, m: 76.5, l: 100.1, x: 184.0}
+
+profiles:
+  photo:
+    reference_model: m       # aim for this model's accuracy...
+    max_map_drop: 0.02       # ...within this much mAP50-95, at the lowest average cost
+  video:
+    target_fps: 15           # must keep this frame rate (66.7 ms per frame)
