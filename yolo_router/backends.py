@@ -9,9 +9,22 @@ rewriting the router.
 import time
 from abc import ABC, abstractmethod
 
+import cv2
 import numpy as np
 
 from .detections import Detections
+
+
+def shrink(image, imgsz):
+    """Resize so the long side is imgsz (the size YOLO works at anyway), done once on the CPU.
+    Returns (small_image, factor) where original_coords = small_coords * factor.
+    Uses the same interpolation as Ultralytics' own letterbox, so the model sees the same pixels."""
+    h, w = image.shape[:2]
+    r = imgsz / max(h, w)
+    if r >= 1:
+        return image, 1.0
+    small = cv2.resize(image, (round(w * r), round(h * r)), interpolation=cv2.INTER_LINEAR)
+    return small, w / small.shape[1]
 
 
 class Detector(ABC):

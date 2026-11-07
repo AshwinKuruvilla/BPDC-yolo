@@ -25,6 +25,11 @@ class Detections:
         return Detections(self.xyxy[mask], self.conf[mask], self.cls[mask], self.names,
                           self.model, self.ms, self.image_shape, dict(self.extra))
 
+    def rescaled(self, factor, image_shape):
+        """Boxes found on a shrunken copy -> boxes on the original image (multiply by factor)."""
+        return Detections(self.xyxy * factor, self.conf, self.cls, self.names, self.model, self.ms,
+                          tuple(image_shape), dict(self.extra))
+
     def above(self, conf):
         """Keep boxes with confidence >= conf."""
         return self.filter(self.conf >= conf)

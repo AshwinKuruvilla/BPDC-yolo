@@ -8,6 +8,8 @@ Usage (with the venv active):
     python evaluate_models.py --dataset coco128                      # quick check, 128 images
     python evaluate_models.py --dataset coco --n-images 500          # COCO val2017 subset
     python evaluate_models.py --dataset coco --n-images 5000 --models n m x
+    python evaluate_models.py --dataset coco --n-images 2000 --seed 2 --tag final \
+        --exclude runs/eval/coco_500_seed0.pkl runs/eval/coco_500_seed1_test.pkl
 """
 
 import argparse
@@ -51,14 +53,15 @@ def main():
     parser.add_argument("--n-images", type=int, default=500, help="random subset size (0 = all)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--models", nargs="*", help="short names (default: all in config)")
-    parser.add_argument("--exclude", help="a cache .pkl whose images to leave out (keeps a test set separate from the tuning set)")
+    parser.add_argument("--exclude", nargs="*", default=[],
+                        help="cache .pkl file(s) whose images to leave out (keeps test/final sets separate from tuning)")
     parser.add_argument("--tag", default="", help="extra label for the cache file name, e.g. test")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     detector = make_detector(cfg)
     models = args.models or list(cfg["models"])
-    exclude = pickle.loads(Path(args.exclude).read_bytes())["files"] if args.exclude else ()
+    exclude = {f for p in args.exclude for f in pickle.loads(Path(p).read_bytes())["files"]}
     img_dir, files, gt, gt_names = load_dataset(args.dataset, args.n_images, args.seed, exclude)
 
     tag = f"_{args.tag}" if args.tag else ""

@@ -7,12 +7,23 @@ models:
   n: models/yolo26n.hef
   s: models/yolo26s.hef
   m: models/yolo26m.hef
+  l: models/yolo26l.hef   # unverified: may not compile / fit well on the Hailo-10H
+  x: models/yolo26x.hef   # unverified
 
 imgsz: 640
 conf: 0.20   # Ultralytics suggests ~0.05 lower than usual for quantised YOLO26 on Hailo; tune on the Pi
 iou: 0.7
 
 costs_ms: {}  # measure on the Pi with benchmark.py
+
+router:
+  first: s          # re-tune on the Pi: Hailo cost ratios may favour n instead
+  score: mid_low
+  levels:
+    - {threshold: 5.65, model: l}   # Mac-tuned placeholder; re-tune with Pi costs and quantised .hef outputs
+  shrink_once: true  # likely worth it on the Pi's weaker CPU; confirm with timing there
+  small_area: 0.003
+  cross_iou: 0.6
 
 profiles:
   photo:

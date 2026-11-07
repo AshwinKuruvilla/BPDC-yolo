@@ -12,6 +12,7 @@ import time
 
 import numpy as np
 
+from .backends import shrink
 from .evaluate import box_iou
 
 # Candidate ways to turn nano's output into one "how unsure is it?" number.
@@ -75,6 +76,10 @@ class Router:
     def route(self, image, conf=None):
         start = time.perf_counter()
         first = self.rcfg["first"]
+        orig_shape, factor = image.shape[:2], 1.0
+        if self.rcfg.get("shrink_once", False):
+            # Resize to YOLO's working size once, so an escalated image isn't resized again by the second model.
+            image, factor = shrink(image, self.detector.cfg.get("imgsz", 640))
         dets = self.detector.detect(image, first, conf=min(0.1, conf) if conf is not None else 0.1)
         feats = features(dets, self.rcfg)
         s = score(feats, self.rcfg)
@@ -85,6 +90,8 @@ class Router:
             dets = dets.above(conf)
         else:
             dets = dets.above(self.detector.cfg.get("conf", 0.25))
+        if factor != 1.0:
+            dets = dets.rescaled(factor, orig_shape)
         total_ms = (time.perf_counter() - start) * 1000
         dets.extra.update({"score": s, "escalated_to": model, "router_ms": total_ms, "features": feats})
         self.log.append({"score": s, "escalated_to": model, "ms": total_ms, **feats})

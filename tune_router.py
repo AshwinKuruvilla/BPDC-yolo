@@ -7,6 +7,7 @@ cost(n) + cost(escalated model). Keep the cheapest policy that reaches the accur
 
 Usage (with the venv active):
     python tune_router.py --tune runs/eval/coco_500_seed0.pkl --test runs/eval/coco_500_seed1_test.pkl
+    python tune_router.py --tune A.pkl B.pkl C.pkl --margin 0.005     # several caches merged
 """
 
 import argparse
@@ -27,9 +28,17 @@ QUANTILES = np.arange(0, 101, 5)
 class Sim:
     """Precomputes per-image matches for every model so each policy's mAP takes milliseconds."""
 
-    def __init__(self, cache_path, rcfg):
-        c = pickle.loads(Path(cache_path).read_bytes())
-        self.files, gt, dets = c["files"], c["gt"], c["dets"]
+    def __init__(self, cache_paths, rcfg):
+        # one or more caches, merged (they must not share images)
+        paths = [cache_paths] if isinstance(cache_paths, (str, Path)) else cache_paths
+        self.files, gt, dets = [], {}, {m: {} for m in MODELS}
+        for p in paths:
+            c = pickle.loads(Path(p).read_bytes())
+            assert not set(c["files"]) & set(self.files), f"{p} shares images with another tuning cache"
+            self.files += c["files"]
+            gt.update(c["gt"])
+            for m in MODELS:
+                dets[m].update(c["dets"][m])
         self.parts = {m: [(match(dets[m][f].xyxy, dets[m][f].cls, dets[m][f].conf, *gt[f]),
                            dets[m][f].conf, dets[m][f].cls) for f in self.files] for m in MODELS}
         self.target_cls = np.concatenate([gt[f][1] for f in self.files])
@@ -59,9 +68,12 @@ def cost_of(picks, costs, first="n"):
 def main():
     parser = argparse.ArgumentParser(description="Tune the photo router from cached detections.")
     parser.add_argument("--config", default="mac")
-    parser.add_argument("--tune", required=True, help="cache .pkl to tune on")
+    parser.add_argument("--tune", required=True, nargs="+", help="cache .pkl file(s) to tune on (merged)")
     parser.add_argument("--test", help="separate cache .pkl to check the chosen policy on")
     parser.add_argument("--first", help="override the config's first model (e.g. s)")
+    parser.add_argument("--margin", type=float, default=0.0,
+                        help="require tuning-set mAP >= target + margin (guards against overfitting a fine search)")
+    parser.add_argument("--coarse", action="store_true", help="old search: 5%% steps (single), 10%% steps (two-level)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -82,16 +94,24 @@ def main():
     for name, fn in SCORES.items():
         scores = np.array([fn(f) for f in tune.feats], dtype=float)
         thr = sorted({float(round(v, 3)) for v in np.percentile(scores, QUANTILES)})
-        for t, m in itertools.product(thr, bigger):                          # one escalation level
+        if args.coarse:
+            single, pairs = thr, thr[::2]
+        else:
+            uniq = np.unique(scores.round(3))
+            # every distinct score value (capped at ~200 by 0.5% percentiles); two-level pairs at 5% steps
+            single = uniq.tolist() if len(uniq) <= 200 else sorted({float(round(v, 3)) for v in np.percentile(scores, np.arange(0, 100.01, 0.5))})
+            pairs = thr
+        for t, m in itertools.product(single, bigger):                       # one escalation level
             p = apply(scores, [(t, m)], first)
             results.append((cost_of(p, costs, first), tune.map(p), name, [(t, m)]))
-        for (t1, t2), (m1, m2) in itertools.product(itertools.combinations(thr[::2], 2),
+        for (t1, t2), (m1, m2) in itertools.product(itertools.combinations(pairs, 2),
                                                     itertools.combinations(bigger, 2)):
             p = apply(scores, [(t1, m1), (t2, m2)], first)                     # two levels
             results.append((cost_of(p, costs, first), tune.map(p), name, [(t1, m1), (t2, m2)]))
 
-    ok = [r for r in results if r[1] >= target]
-    print(f"{len(results)} policies simulated; {len(ok)} reach the target.\n")
+    ok = [r for r in results if r[1] >= target + args.margin]
+    print(f"{len(results)} policies simulated; {len(ok)} reach the target"
+          f"{f' + margin {args.margin}' if args.margin else ''}.\n")
     print("Cheapest policy per score that reaches the target:")
     best_per = {}
     for r in sorted(ok):
@@ -137,7 +157,7 @@ def main():
     ax.axhline(target, ls="--", color="#c0504d", lw=1, label=f"target {target:.3f}")
     ax.scatter([best[0]], [best[1]], s=90, marker="*", color="#e8a33d", zorder=5, label="chosen policy")
     ax.set_xlabel(f"average ms per image ({args.config} costs)")
-    ax.set_ylabel("mAP50-95 (tuning set)")
+    ax.set_ylabel(f"mAP50-95 (tuning set, {len(tune.files)} images)")
     ax.legend(loc="lower right"); ax.grid(alpha=0.3)
     fig.tight_layout(); fig.savefig(out / "pareto_tune.png", dpi=130)
     print(f"\nPlot saved to {out / 'pareto_tune.png'}")
