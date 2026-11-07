@@ -96,3 +96,32 @@ class Router:
         dets.extra.update({"score": s, "escalated_to": model, "router_ms": total_ms, "features": feats})
         self.log.append({"score": s, "escalated_to": model, "ms": total_ms, **feats})
         return dets
+
+    def route_batch(self, images, conf=None):
+        """Same decisions as route(), for a batch of photos, but grouped to avoid switching models.
+
+        Switching between models costs time (on the Mac, s ran ~27% slower right after another model).
+        So: run the first model on every image, then each escalation model once over all images that
+        need it. Measured on 400 COCO images: 69.8 ms/image vs 76.5 one-at-a-time and 89.9 always-m.
+        Only for photos: video frames need an answer immediately, so they can't wait for a batch."""
+        start = time.perf_counter()
+        first, rc = self.rcfg["first"], self.rcfg
+        results, plans = [], []
+        for img in images:                                   # pass 1: first model on everything
+            dets = self.detector.detect(img, first, conf=min(0.1, conf) if conf is not None else 0.1)
+            feats = features(dets, rc)
+            s = score(feats, rc)
+            results.append(dets)
+            plans.append((choose_model(s, rc), s, feats))
+        for model in dict.fromkeys(m for m, _, _ in plans if m):   # pass 2: one pass per escalation model
+            for i, (m, _, _) in enumerate(plans):
+                if m == model:
+                    results[i] = self.detector.detect(images[i], model, conf=conf)
+        out_conf = conf if conf is not None else self.detector.cfg.get("conf", 0.25)
+        per_image_ms = (time.perf_counter() - start) * 1000 / max(len(images), 1)
+        for i, (m, s, feats) in enumerate(plans):
+            if m is None:
+                results[i] = results[i].above(out_conf)
+            results[i].extra.update({"score": s, "escalated_to": m, "router_ms": per_image_ms, "features": feats})
+            self.log.append({"score": s, "escalated_to": m, "ms": per_image_ms, **feats})
+        return results

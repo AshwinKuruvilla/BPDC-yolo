@@ -90,15 +90,30 @@ python evaluate_models.py --dataset coco128 --n-images 0
 ```
 COCO val2017 lives in `~/datasets/coco/` (`val2017/` images and `annotations/instances_val2017.json`). On coco128 the harness gives n 0.471 / m 0.609 mAP50-95 vs `yolo val`'s 0.485 / 0.617: consistently slightly lower (single-image vs batched preprocessing), fine for comparisons.
 
-### Photo router v1 (step 3)
-`yolo_router/router.py`: run `first` (s), compute an uncertainty score from its detections, and escalate to a bigger model by threshold. All settings are in the config's `router:` section. Tune offline from cached detections, then check once on the separate test set:
+### Photo router v1 (step 3) and the optimisation pass
+`yolo_router/router.py`: run `first` (s), compute an uncertainty score from its detections, and escalate to a bigger model by threshold. `route(image)` handles one image (and video); `route_batch(images)` makes the same decisions but groups the work to avoid switching models (photos only). All settings are in the config's `router:` section.
+
+**Data splits (COCO val2017, all 5,000 images, no overlaps):** tuning `coco_500_seed0` (500), test `coco_500_seed1_test` (500), final `coco_2000_seed2_final` (2,000), holdout `coco_2000_seed3_holdout` (2,000, untouched until the last check).
 ```bash
-python evaluate_models.py --dataset coco --n-images 500 --seed 1 --exclude runs/eval/coco_500_seed0.pkl --tag test
+python tune_router.py --tune runs/eval/coco_500_seed0.pkl runs/eval/coco_500_seed1_test.pkl runs/eval/coco_2000_seed2_final.pkl --margin 0.005
 ```
 ```bash
-python tune_router.py --tune runs/eval/coco_500_seed0.pkl --test runs/eval/coco_500_seed1_test.pkl
+python final_check.py --eval runs/eval/coco_2000_seed3_holdout.pkl
 ```
-Plot: `runs/router/pareto_tune.png`. **Result (2026-11-07):** on 500 unseen COCO images, the router (s first, escalate to l when mid_low score >= 5.65) gets **0.560 mAP50-95 at 64.3 ms vs always-m 0.559 at 80.6 ms** (~20% cheaper, same accuracy). Live wall-clock on 100 test images: 61 ms vs 86 ms. An n-first router passed tuning but **failed** the test set (0.530 < 0.539), which is why the separate test set matters. The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All of this uses Mac costs, so re-tune with Pi costs.
+```bash
+python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eval/coco_2000_seed2_final.pkl
+```
+
+**Reportable result (holdout, 2026-11-07):** router (s first, escalate to l when mid_low >= 5.5; tuned on the 3,000 other images with a 0.005 margin) gets **0.507 mAP50-95 at 66.3 ms (cost model) vs always-m 0.517 at 80.6 ms**: **18% cheaper for 0.010 lower mAP** (bootstrap 95% range -0.017 to -0.005; inside the 0.02 target in 100% of resamples). Escalates 28% of images. Real clock on 400 holdout images: always-m 89.9 ms, router one-at-a-time 76.5 ms (15%, varies run to run), **router batched 69.8 ms (22%, steady)**.
+
+**What the optimisation pass found:**
+- The first 500-image test set flattered the router: it "tied" m there (0.560 vs 0.559) but was -0.023 on a 2,000-image set, just missing the target. Small test sets and squeezing the threshold to the target line both made it optimistic. Fix: tune on more data with a safety margin, confirm on an untouched set.
+- Finer threshold search: only ~1-2 ms gain over the coarse search.
+- **Model switching costs time** on the Mac (s runs ~27% slower right after another model). The cost model ignores this. Batching photos avoids it; video can't, and the Pi may behave differently, so measure it there.
+- Clean-up: cross-class NMS raises precision (0.723 -> 0.754) but lowers mAP (0.504 -> 0.488); an option for counting-type uses only. Per-class thresholds made F1 worse (too little data per class). Neither enabled.
+- `shrink_once`: ~0-2 ms on the Mac (within noise), so off there; on in `pi.yaml`, to be measured on the Pi's slower CPU.
+- An n-first router overfits (passed tuning, failed test). s-first wins on the Mac because s costs only ~11 ms more than n. Re-check on the Pi.
+- The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All costs are Mac costs.
 
 ### Check the setup still works: `smoke_test.py`
 Runs yolo26n on the bus photo. It should find 1 bus and 4 people, and it saves `bus_annotated.jpg`.

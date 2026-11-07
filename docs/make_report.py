@@ -112,11 +112,12 @@ story.append(PageBreak())
 # ================= Summary + contents =================
 story.append(Paragraph("Summary", H1))
 callout("<b>Headline result.</b> A router that runs YOLO26-s on every image and escalates to YOLO26-l only when s "
-        "looks uncertain <b>matches always-m's accuracy at about 20% less compute</b> on 500 unseen COCO images "
-        "(mAP50-95 0.560 vs 0.559; 64 ms vs 81 ms per image, simulated; 61 ms vs 86 ms measured live on 100 images). "
-        "A bootstrap puts the accuracy gap at -0.002 (95% range -0.013 to +0.010): a statistical tie. "
-        "<b>All costs are from an M1 Mac</b>; the target hardware (Raspberry Pi 5 + AI HAT+ 2) will have different "
-        "cost ratios, so the router must be re-tuned there.")
+        "looks uncertain is <b>18% cheaper than always running YOLO26-m, for 0.010 lower mAP50-95</b> "
+        "(0.507 vs 0.517; bootstrap 95% range -0.017 to -0.005), measured once on 2,000 COCO images that played no "
+        "part in any decision. Measured with a real clock and photos processed in batches, it is <b>22% faster</b> "
+        "(69.8 vs 89.9 ms per image). An earlier, smaller test had suggested a tie with m; the larger holdout "
+        "corrected that. <b>All costs are from an M1 Mac</b>; the target hardware (Raspberry Pi 5 + AI HAT+ 2) will "
+        "have different cost ratios, so the router must be re-tuned there.")
 story.append(Paragraph("Contents", H2))
 for line in ["1. Project goal, scope and decisions", "2. How YOLO works (background)", "3. Environment setup",
              "4. Early experiments: coco128, real photos, video", "5. Router design", "6. Router implementation",
@@ -253,18 +254,18 @@ def route(self, image):
 
 # ================= 7 =================
 story.append(Paragraph("7. Evaluation method and baselines", H1))
-bullets(["<b>Data:</b> COCO val2017 (images the models were not trained on). A <b>tuning set</b> of 500 images chooses the router's settings; a disjoint <b>test set</b> of 500 (zero overlap) checks them.",
+bullets(["<b>Data:</b> COCO val2017 (images the models were not trained on), split into four disjoint sets covering all 5,000 images: tuning (500), test (500), final (2,000) and an untouched <b>holdout</b> (2,000) used once, at the very end.",
          "<b>Accuracy:</b> mAP50-95 with predictions at conf 0.001 (as " + TT("yolo val") + " does). Harness check on coco128: n 0.471 / m 0.609 vs " + TT("yolo val") + " 0.485 / 0.617, consistently ~0.01 lower (single-image vs batched preprocessing), fine for comparisons.",
          "<b>Cost:</b> real wall-clock ms per image, medians over 100 COCO images x 2 runs (" + TT("benchmark.py") + ").",
          "<b>Simulation:</b> every model's detections on every image are cached, so any routing policy's accuracy and cost can be computed in milliseconds."])
-table([["Model", "Cost (ms)", "Tuning set mAP50-95", "Test set mAP50-95"],
-       ["n", "26.0", "0.406", "0.446"],
-       ["s", "36.9", "0.462", "0.519"],
-       ["m", "80.6", "0.531", "0.559"],
-       ["l", "103.8", "0.541", "0.580"],
-       ["x", "185.0", "0.566", "0.601"]], [30, 30, 55, 55])
-P("The test set happens to be easier (every model scores higher), so comparisons are only made <b>within</b> a set. "
-  "Targets: tuning 0.531 - 0.02 = <b>0.511</b>; test 0.559 - 0.02 = <b>0.539</b>.")
+table([["Model", "Cost (ms)", "Tuning (500)", "Test (500)", "Final (2,000)", "Holdout (2,000)"],
+       ["n", "26.0", "0.406", "0.446", "0.407", "0.393"],
+       ["s", "36.9", "0.462", "0.519", "0.478", "0.472"],
+       ["m", "80.6", "0.531", "0.559", "0.527", "0.517"],
+       ["l", "103.8", "0.541", "0.580", "0.544", "0.535"],
+       ["x", "185.0", "0.566", "0.601", "0.571", "0.561"]], [22, 24, 30, 30, 32, 32])
+P("mAP50-95 per set. Sets differ in difficulty (the 500-image test set is noticeably easier), so comparisons are only "
+  "made <b>within</b> a set. The photo-profile target is always that set's always-m score minus 0.02.")
 story.append(Paragraph("How much could a perfect router gain?", H2))
 P("An 'oracle' that knows, per image, the cheapest model doing (nearly) as well as the best gives an upper bound. On "
   "the tuning set nano alone was as good as every bigger model on <b>147/500 images (29%)</b>. Reaching the target "
@@ -273,21 +274,34 @@ P("An 'oracle' that knows, per image, the cheapest model doing (nearly) as well 
   "on every escalated image.")
 
 # ================= 8 =================
-story.append(Paragraph("8. Router v1 results", H1))
-table([["Router", "Tuning set", "Test set (unseen)", "Verdict"],
-       ["n first, escalate to m (score >= 2) or l (>= 10)", "0.513 @ 72.6 ms", "<b>0.530 @ 71.4 ms</b> (target 0.539)", "<b>Fails</b>: overfitted the tuning set"],
-       ["<b>s first, escalate to l when mid_low score >= 5.65</b>", "0.513 @ 68.0 ms", "<b>0.560 @ 64.3 ms</b> (target 0.539)", "<b>Passes</b>: same accuracy as m, ~20% cheaper"],
-       ["Always m (reference)", "0.531 @ 80.6 ms", "0.559 @ 80.6 ms", ""]],
-      [52, 30, 46, 42])
-bullets(["The chosen router escalated <b>132/500</b> test images (26%) to l and kept s's answer for the rest.",
-         "<b>Live check</b> (real clock, 100 test images): router mean 61 ms (median 42 ms) vs always-m 86 ms.",
-         "<b>Bootstrap</b> (300 resamples of the test set): router minus always-m = -0.002 mAP, 95% range [-0.013, +0.010]; the router stayed within the 0.02 target in 100% of resamples. Conclusion: a tie in accuracy, at lower cost.",
-         "<b>Why s first wins on the Mac:</b> s costs only ~11 ms more than n but is far more accurate (0.462 vs 0.406), so far fewer images need the expensive second run. This depends on hardware cost ratios.",
-         "The uncertainty score that won is the simplest one: middling-confidence boxes plus half-weighted weak boxes. The 'small objects' score was useless."])
-story.append(KeepTogether([image(PROJ / "runs/router/pareto_tune.png", 150),
-                           Paragraph("Figure 2: accuracy vs average cost on the tuning set. Grey: simulated router policies. "
-                                     "Blue: always one model. Star: chosen policy. The router helps between s and m; above m, "
-                                     "plain l or x is better.", CAP), Spacer(1, 8)]))
+story.append(Paragraph("8. Router results", H1))
+story.append(Paragraph("How the result was reached", H2))
+table([["Stage", "Router", "Result", "Lesson"],
+       ["Tune 500, test 500", "n first", "Passed tuning, <b>failed test</b> (0.530 < 0.539)", "Overfits; s first is better on the Mac"],
+       ["Tune 500, test 500", "s first, mid_low >= 5.65 -> l", "Test: 0.560 vs m 0.559, 20% cheaper", "Looked like a tie with m..."],
+       ["Fine search on 500", "s first, combined >= 7.5 -> l", "Final 2,000: <b>0.504, misses</b> target 0.507", "...but small sets and a threshold squeezed to the target line were optimistic"],
+       ["Tune 3,000 + 0.005 margin", "<b>s first, mid_low >= 5.5 -> l</b>", "<b>Holdout 2,000: 0.507, meets</b> target 0.497", "Final, reportable"]],
+      [34, 44, 52, 40])
+story.append(Paragraph("Final, reportable numbers (holdout: 2,000 untouched images)", H2))
+table([["", "mAP50-95", "Cost per image", "Saving vs always-m"],
+       ["Always m", "0.517", "80.6 ms (cost model) / 89.9 ms (real clock)", "-"],
+       ["Router, cost model", "<b>0.507</b> (-0.010)", "66.3 ms", "<b>18%</b>"],
+       ["Router, real clock, one image at a time", "", "76.5 ms (varies run to run)", "15%"],
+       ["Router, real clock, batched photos", "", "<b>69.8 ms</b> (steady)", "<b>22%</b>"]], [58, 30, 52, 30])
+bullets(["Bootstrap (300 resamples): router minus always-m = -0.010, 95% range [-0.017, -0.005], inside the 0.02 target in 100% of resamples. It escalated 28% of images to l.",
+         "<b>Model switching costs time.</b> On the Mac, s runs ~39 ms back-to-back but ~50 ms right after another model. Processing a batch of photos as 'first model on all, then l on the escalated ones' (" + TT("route_batch()") + ") avoids this, with identical decisions and boxes. Video cannot batch, so the switching cost must be budgeted there, and measured on the Hailo.",
+         "<b>Why s first:</b> on the Mac, s costs only ~11 ms more than n but is far more accurate, so far fewer images need the expensive second run.",
+         "The simplest score won: middling-confidence boxes plus half-weighted weak boxes. A finer threshold search gained only ~1-2 ms."])
+story.append(KeepTogether([image(PROJ / "runs/router/pareto_tune.png", 145),
+                           Paragraph("Figure 2: accuracy vs average cost on the 3,000-image tuning set. Grey: simulated router "
+                                     "policies. Blue: always one model. Star: chosen policy. The router helps between s and m; "
+                                     "above m, plain l or x is better.", CAP), Spacer(1, 8)]))
+story.append(Paragraph("Output clean-up and other optimisations (tested, not adopted by default)", H2))
+table([["Technique", "Effect (2,000-image final set)", "Decision"],
+       ["Cross-class duplicate removal (agnostic NMS)", "Precision 0.723 -> 0.754 and ~750 fewer boxes, but mAP 0.504 -> 0.488", "Option for counting-type uses"],
+       ["Per-class confidence thresholds", "F1 0.685 -> 0.675 (thresholds learned on 500 images don't transfer)", "Not used"],
+       ["Resize large images once, reuse for the escalated model", "~0-2 ms on the Mac (within noise)", "Off on the Mac; on in the Pi config, to be measured"]],
+      [55, 80, 35])
 
 # ================= 9 =================
 story.append(Paragraph("9. Target hardware: Raspberry Pi 5 + AI HAT+ 2", H1))
@@ -312,11 +326,11 @@ callout("<b>Most important:</b> all cost results are from the M1 Mac. The 20% sa
         "shifts exactly the middling confidences the router counts. Treat the result as 'the method works', not 'the "
         "router saves 20%', until re-measured on the Pi.", CAUTION)
 table([["Issue", "Impact", "Plan"],
-       ["Test set consulted more than once (n-first vs s-first, old vs new costs)", "Mild optimism. s-first also won on the tuning set alone, so the choice stands.", "Final numbers on a third, untouched set (~4,000 unused COCO images)."],
+       ["Early test set over-used and too small", "Gave an optimistic 'tie with m'.", "<b>Fixed:</b> re-tuned on 3,000 images with a margin; reported on an untouched 2,000-image holdout."],
        ["Only COCO-style images", "Thresholds may not transfer to the professor's domain.", "Re-tune on labelled domain data when available."],
-       ["500-image sets", "~+/-0.01 mAP noise; can't separate policies closer than that.", "Larger final evaluation set."],
-       ["Hand-made uncertainty scores; coarse threshold search", "Routing could be more precise.", "Learned score (router v2) from logs."],
-       ["Escalation re-reads and re-resizes the image", "Small on the Mac; could matter on the Pi's CPU.", "Reuse the preprocessed image."],
+       ["Cost model ignores model-switching time", "Overstates one-at-a-time savings by a few points on the Mac.", "Batch photos (" + TT("route_batch") + "); measure switching on the Pi."],
+       ["Hand-made uncertainty scores", "Routing could be more precise (finer search gained only ~1-2 ms).", "Learned score (router v2) from logs."],
+       ["Large images resized twice when escalating", "Measured ~0-2 ms on the Mac.", "Option built; measure on the Pi's slower CPU."],
        ["Router can't reach x-level accuracy", "Above m, plain l/x beat it.", "Fine for the current target."],
        ["Harness ~0.01 below " + TT("yolo val"), "Only matters when comparing with official figures.", "Root-cause if needed."],
        ["Fixed on 7 Nov", TT("video.py") + " timing under-counted on MPS.", "Now uses " + TT("detect()") + "; honest numbers in section 4."]],
@@ -327,9 +341,9 @@ story.append(Paragraph("11. Plan and next steps", H1))
 table([["Step", "Status", "Work"],
        ["1. Foundation", "Done", "detect() interface, configs, honest timing, benchmark."],
        ["2. Evaluation harness", "Done", "COCO baselines, caching, disjoint tuning/test sets, oracle."],
-       ["3. Photo router v1", "Done", "s-first cascade; matches m at ~20% less cost on unseen images (Mac)."],
+       ["3. Photo router v1", "Done", "s-first cascade; 18% cheaper than m for -0.010 mAP on an untouched holdout (Mac); batching avoids switching cost."],
        ["4. Video router", "Next", "15 FPS budget; first model every frame; big model in background + tracking (fallback: every k frames)."],
-       ["5. Output cleanup", "To test", "Cross-class duplicate removal and per-class thresholds; measure first (may lower mAP)."],
+       ["5. Output clean-up", "Tested", "Cross-class NMS available as an option; per-class thresholds rejected."],
        ["6. Router v2", "Later", "Learned uncertainty score from decision logs."],
        ["7. Pi deployment", "Needs hardware", "Compile .hef on the lab PC, write HailoBackend, benchmark and re-tune on the Pi."]],
       [36, 26, 108])
@@ -352,8 +366,9 @@ python benchmark.py --source ~/datasets/coco/val2017 --limit 100 --reps 2   # re
 python evaluate_models.py --dataset coco --n-images 500                    # tuning set
 python evaluate_models.py --dataset coco --n-images 500 --seed 1 \\
        --exclude runs/eval/coco_500_seed0.pkl --tag test                    # disjoint test set
-python tune_router.py --tune runs/eval/coco_500_seed0.pkl \\
-       --test runs/eval/coco_500_seed1_test.pkl                             # tune + check router
+python tune_router.py --tune runs/eval/coco_500_seed0.pkl runs/eval/coco_500_seed1_test.pkl \\
+       runs/eval/coco_2000_seed2_final.pkl --margin 0.005                   # tune on 3,000 images
+python final_check.py --eval runs/eval/coco_2000_seed3_holdout.pkl         # one-time honest check
 ''')
 story.append(Paragraph("Appendix B: where everything is", H1))
 table([["What", "Location"],
@@ -362,7 +377,7 @@ table([["What", "Location"],
        ["Notes and design decisions", "README.md"],
        ["This report", "docs/yolo-router_report.pdf, built by docs/make_report.py"],
        ["COCO val2017", "~/datasets/coco/ (val2017/ + annotations/instances_val2017.json)"],
-       ["Cached detections", "runs/eval/coco_500_seed0.pkl (tuning), coco_500_seed1_test.pkl (test)"],
+       ["Cached detections", "runs/eval/: coco_500_seed0 (tuning), coco_500_seed1_test, coco_2000_seed2_final, coco_2000_seed3_holdout"],
        ["Router plot", "runs/router/pareto_tune.png"],
        ["Test photos / videos", "trialpers/, videos/ (both gitignored)"]],
       [45, 125])
