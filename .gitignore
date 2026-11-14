@@ -24,3 +24,6 @@ trialpers/
 
 # Demo login details for the shared link (private)
 .demo_auth
+
+# Gradio cache
+.gradio/
