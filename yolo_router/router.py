@@ -43,12 +43,38 @@ def features(dets, cfg):
     xy, cl = dets.xyxy[kept], dets.cls[kept]
     iou = np.triu(box_iou(xy, xy), 1)
     n_cross = int(((iou > cfg.get("cross_iou", 0.6)) & (cl[:, None] != cl[None, :])).sum())
-    return {"n_sure": int(sure.sum()), "n_mid": int(mid.sum()), "n_low": int(low.sum()),
-            "n_small": n_small, "n_cross": n_cross,
-            "max_conf": float(c.max()) if len(c) else 0.0}
+    out = {"n_sure": int(sure.sum()), "n_mid": int(mid.sum()), "n_low": int(low.sum()),
+           "n_small": n_small, "n_cross": n_cross,
+           "max_conf": float(c.max()) if len(c) else 0.0}
+    # Extra descriptors for the learned score (router v2); still cheap numpy.
+    c10 = c[c >= 0.1]
+    for lo in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):      # confidence histogram
+        out[f"h{int(lo * 10)}"] = int(((c10 >= lo) & (c10 < lo + 0.1)).sum())
+    out["sum_unsure"] = float(c10[c10 < 0.5].sum())               # total weight of unsure guesses
+    out["mean_top5"] = float(np.sort(c)[::-1][:5].mean()) if len(c) else 0.0
+    out["n_classes"] = int(len(np.unique(dets.cls[kept]))) if kept.any() else 0
+    out["mean_area"] = float(area[kept].mean()) if kept.any() else 0.0
+    out["min_area"] = float(area[kept].min()) if kept.any() else 0.0
+    return out
+
+
+_LEARNED = {}
+
+
+def learned_score(feats, path):
+    """Router v2: a linear model, trained by train_router_v2.py, predicting how much the bigger model
+    would improve this image. Loaded once from JSON (weights + feature scaling)."""
+    if path not in _LEARNED:
+        import json
+        _LEARNED[path] = json.loads(open(path).read())
+    m = _LEARNED[path]
+    x = np.array([feats[k] for k in m["features"]], dtype=float)
+    return float(((x - np.array(m["mean"])) / np.array(m["std"])) @ np.array(m["coef"]) + m["intercept"])
 
 
 def score(feats, cfg):
+    if cfg["score"] == "learned":
+        return learned_score(feats, cfg["learned_path"])
     return SCORES[cfg["score"]](feats)
 
 

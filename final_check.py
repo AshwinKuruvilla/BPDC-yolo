@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 
 from yolo_router import load_config
-from yolo_router.evaluate import match
-from yolo_router.router import SCORES, features
+from yolo_router.evaluate import match, pseudo_labels
+from yolo_router.router import features, score
 
 MODELS = ["n", "s", "m", "l", "x"]
 
@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--eval", required=True, help="cache .pkl not used for tuning")
     parser.add_argument("--also", nargs="*", default=[], help="extra policies to compare, as score:threshold:model")
     parser.add_argument("--boot", type=int, default=300, help="bootstrap resamples")
+    parser.add_argument("--pseudo", help="score against a model instead of human labels, as MODEL:CONF (e.g. x:0.5)")
     args = parser.parse_args()
 
     from ultralytics.utils.metrics import ap_per_class
@@ -33,8 +34,13 @@ def main():
     rcfg, costs, prof = cfg["router"], cfg["costs_ms"], cfg["profiles"]["photo"]
     ref = prof["reference_model"]
     c = pickle.loads(Path(args.eval).read_bytes())
+    if args.pseudo:
+        ref_model, ref_conf = args.pseudo.split(":")
+        c = pseudo_labels(c, ref_model, float(ref_conf))
+        print(f"PSEUDO-LABELS: 'ground truth' = {ref_model}'s boxes with conf >= {ref_conf} (measures agreement with "
+              f"{ref_model}, not truth; {ref_model} itself is left out)")
     files, gt, dets = c["files"], c["gt"], c["dets"]
-    models = [m for m in MODELS if m in dets]
+    models = [m for m in MODELS if m in dets and not (args.pseudo and m == args.pseudo.split(":")[0])]
     parts = {m: [(match(dets[m][f].xyxy, dets[m][f].cls, dets[m][f].conf, *gt[f]), dets[m][f].conf, dets[m][f].cls)
                  for f in files] for m in models}
     tcls = [gt[f][1] for f in files]
@@ -46,7 +52,8 @@ def main():
 
     def policy_picks(score_name, levels, first):
         feats = [features(dets[first][f], rcfg) for f in files]
-        s = np.array([SCORES[score_name](x) for x in feats])
+        sc = {**rcfg, "score": score_name}
+        s = np.array([score(x, sc) for x in feats])
         picks = np.array([first] * len(files), dtype=object)
         for thr, m in levels:
             picks[s >= thr] = m

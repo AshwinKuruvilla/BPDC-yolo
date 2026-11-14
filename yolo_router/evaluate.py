@@ -67,6 +67,21 @@ class Scorer:
                 "map50": float(ap[:, 0].mean()), "map50_95": float(ap.mean())}
 
 
+def pseudo_labels(cache, ref="x", conf=0.5):
+    """Return a copy of an evaluation cache whose 'ground truth' is the reference model's confident boxes.
+
+    For images with no human labels (video frames, the professor's images): the score then measures
+    how closely something matches what the big model would have said, not the truth. It can't see the
+    reference model's own mistakes, and the reference model itself is left out of comparisons."""
+    out = dict(cache)
+    out["gt"] = {}
+    for f in cache["files"]:
+        d = cache["dets"][ref][f].above(conf)
+        out["gt"][f] = (d.xyxy.copy(), d.cls.copy())
+    out["pseudo"] = {"ref": ref, "conf": conf}
+    return out
+
+
 def load_coco_json(json_path):
     """COCO-format ground truth -> {file_name: (xyxy array, class array)} with classes 0-79.
     COCO's category ids run 1-90 with gaps; sorting them gives the same 0-79 order YOLO uses.

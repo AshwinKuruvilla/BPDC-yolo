@@ -25,6 +25,18 @@ router:
   small_area: 0.003
   cross_iou: 0.6
 
+video_router:          # Mac-tuned placeholders: re-tune with tune_video.py on the Pi
+  fast: s
+  big: l
+  score: mid_low
+  trigger: 6
+  refresh_frames: 20
+  carry_frames: 30
+  track_conf: 0.2
+  match_iou: 0.3
+  max_missing: 10
+  time_source: measured
+
 profiles:
   photo:
     reference_model: m

@@ -31,6 +31,20 @@ router:
   small_area: 0.003      # box area / image area below this counts as a small object
   cross_iou: 0.6         # overlap above this with different classes counts as a conflict
 
+# Video router (step 4): fast model every frame, big model when the 15 FPS budget allows, tracking in between.
+# Values filled in by tune_video.py.
+video_router:
+  fast: s                # model on every frame
+  big: l                 # model run when uncertain/due and the time credit allows
+  score: mid_low         # same uncertainty score as the photo router
+  trigger: 6             # run big when score >= this (.inf = only on refresh)
+  refresh_frames: 20     # ...or when big hasn't run for this many frames (.inf = never)
+  carry_frames: 30       # reuse big's labels on tracked objects for this many frames (0 = no tracking help)
+  track_conf: 0.25       # boxes used for tracking
+  match_iou: 0.3         # overlap needed to continue a track
+  max_missing: 10        # drop a track after this many frames unseen
+  time_source: measured  # credit uses the real time of each call
+
 profiles:
   photo:
     reference_model: m       # aim for this model's accuracy...

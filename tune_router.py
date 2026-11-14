@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from yolo_router import load_config
-from yolo_router.evaluate import match
+from yolo_router.evaluate import match, pseudo_labels
 from yolo_router.router import SCORES, features
 
 MODELS = ["n", "s", "m", "l", "x"]
@@ -28,12 +28,14 @@ QUANTILES = np.arange(0, 101, 5)
 class Sim:
     """Precomputes per-image matches for every model so each policy's mAP takes milliseconds."""
 
-    def __init__(self, cache_paths, rcfg):
+    def __init__(self, cache_paths, rcfg, pseudo=None):
         # one or more caches, merged (they must not share images)
         paths = [cache_paths] if isinstance(cache_paths, (str, Path)) else cache_paths
         self.files, gt, dets = [], {}, {m: {} for m in MODELS}
         for p in paths:
             c = pickle.loads(Path(p).read_bytes())
+            if pseudo:
+                c = pseudo_labels(c, pseudo[0], pseudo[1])
             assert not set(c["files"]) & set(self.files), f"{p} shares images with another tuning cache"
             self.files += c["files"]
             gt.update(c["gt"])
@@ -74,6 +76,8 @@ def main():
     parser.add_argument("--margin", type=float, default=0.0,
                         help="require tuning-set mAP >= target + margin (guards against overfitting a fine search)")
     parser.add_argument("--coarse", action="store_true", help="old search: 5%% steps (single), 10%% steps (two-level)")
+    parser.add_argument("--pseudo", help="tune against a model instead of human labels, as MODEL:CONF (e.g. x:0.5)")
+    parser.add_argument("--plot", default="runs/router/pareto_tune.png", help="where to save the accuracy-vs-cost plot")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -82,7 +86,13 @@ def main():
         rcfg["first"] = args.first
     first = rcfg["first"]
     bigger = MODELS[MODELS.index(first) + 1:]
-    tune = Sim(args.tune, rcfg)
+    if args.pseudo:
+        # never escalate to the model that supplies the pseudo-labels: it always "agrees with itself"
+        bigger = [m for m in bigger if m != args.pseudo.split(":")[0]]
+    pseudo = (args.pseudo.split(":")[0], float(args.pseudo.split(":")[1])) if args.pseudo else None
+    if pseudo:
+        print(f"PSEUDO-LABELS: tuning against {pseudo[0]}'s boxes with conf >= {pseudo[1]}")
+    tune = Sim(args.tune, rcfg, pseudo)
 
     base = {m: tune.map([m] * len(tune.files)) for m in MODELS}
     target = base[prof["reference_model"]] - prof["max_map_drop"]
@@ -132,7 +142,7 @@ def main():
           f"({saving:.0%} cheaper than always-{prof['reference_model']})")
 
     if args.test:
-        test = Sim(args.test, rcfg)
+        test = Sim(args.test, rcfg, pseudo)
         tbase = {m: test.map([m] * len(test.files)) for m in MODELS}
         scores = np.array([SCORES[best[2]](f) for f in test.feats], dtype=float)
         p = apply(scores, best[3], first)
@@ -148,7 +158,7 @@ def main():
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    out = Path("runs/router"); out.mkdir(parents=True, exist_ok=True)
+    plot_path = Path(args.plot); plot_path.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(8, 5.5))
     ax.scatter([r[0] for r in results], [r[1] for r in results], s=5, alpha=0.25, color="#8aa4c0", label="simulated router policies")
     ax.plot([costs[m] for m in MODELS], [base[m] for m in MODELS], "o-", color="#1f4e79", label="always one model")
@@ -159,8 +169,8 @@ def main():
     ax.set_xlabel(f"average ms per image ({args.config} costs)")
     ax.set_ylabel(f"mAP50-95 (tuning set, {len(tune.files)} images)")
     ax.legend(loc="lower right"); ax.grid(alpha=0.3)
-    fig.tight_layout(); fig.savefig(out / "pareto_tune.png", dpi=130)
-    print(f"\nPlot saved to {out / 'pareto_tune.png'}")
+    fig.tight_layout(); fig.savefig(plot_path, dpi=130)
+    print(f"\nPlot saved to {plot_path}")
     print("\nFor the config's router section:")
     print(f"  score: {best[2]}\n  levels:")
     for t, m in best[3]:

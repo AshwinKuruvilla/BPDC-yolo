@@ -106,6 +106,23 @@ class HailoBackend(Detector):
         raise NotImplementedError("HailoBackend is written once the Pi + AI HAT+ 2 are available.")
 
 
+class CachedBackend(Detector):
+    """Replays detections saved by evaluate_models.py / cache_video.py, so the live router code can be
+    simulated quickly on saved frames. `image` is the frame/file key, not pixels. Reported ms is the
+    time measured when the cache was made."""
+
+    def __init__(self, cfg, cache):
+        super().__init__(cfg)
+        self.cache = cache
+
+    def detect(self, image, model, conf=None):
+        d = self.cache["dets"][model][image]
+        return d.above(self.cfg.get("conf", 0.25) if conf is None else conf)
+
+    def warmup(self, model):
+        pass
+
+
 BACKENDS = {"ultralytics": UltralyticsBackend, "hailo": HailoBackend}
 
 
