@@ -115,6 +115,28 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 - An n-first router overfits (passed tuning, failed test). s-first wins on the Mac because s costs only ~11 ms more than n. Re-check on the Pi.
 - The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All costs are Mac costs.
 
+### Video router (step 4)
+`yolo_router/video_router.py` + `tracking.py`: **s on every frame**; **l** runs on a frame when s looks unsure (mid_low >= 8) or l hasn't run for 10 frames, **and** the 15 FPS time credit covers it (each frame earns 66.7 ms and pays its real cost). A simple IoU tracker carries l's labels onto the tracked objects for 10 frames. Settings: `video_router:` in the config.
+```bash
+python cache_video.py --source videos/cluttered.mp4
+```
+```bash
+python tune_video.py --clips runs/eval/video_simple.pkl runs/eval/video_cluttered.pkl runs/eval/video_lab_trial.pkl
+```
+```bash
+python video.py --source videos/cluttered.mp4 --router
+```
+**Result (2026-11-14, 3 clips, 1,574 frames, scored against x):** router agreement 0.715 vs always-s 0.677 and always-l 0.736 (closes ~2/3 of the s-to-l gap), mean 43.8 ms/frame, max lag 133 ms, l on 11% of frames. Tracking adds +0.011. Leave-one-clip-out: better than always-s on 2 clips (+0.025, +0.011), a tie on the third (-0.004). **Live** on cluttered.mp4: 42.6 ms/frame (23.5 FPS), l on 11%, max lag 151 ms. Caveats: only 3 clips; pseudo-label gaps are stretched ~2x; "always-m" scored below s against x here, a sign that clip-level pseudo scores are rough.
+
+### Scoring without labels (pseudo-labels)
+`--pseudo x:0.5` in `final_check.py` / `tune_router.py` treats x's confident boxes as the answers. `validate_pseudo.py` checks it on COCO: ranks 28 models/policies like real labels (Spearman 0.996), but gaps are ~2-2.5x larger. Rules: never escalate to the reference model (it agrees with itself; `tune_router.py` now excludes it), and use a tolerance of ~0.04-0.05 against x for a real 0.02.
+
+### Router v2 (learned score): tried, not adopted
+`train_router_v2.py`: a ridge model on 20 cheap features of s's output, 5-fold out-of-fold threshold tuning. Predicting per-image gain (corr 0.36) or yes/no "l helps" both cost ~73 ms vs v1's 66 ms at the same target on 3,000 images, so v1 stays. Saved model: `configs/learned_score_mac.json` (unused).
+
+### Why our mAP reads ~0.01 below `yolo val`
+Ultralytics' own val gives 0.487 (rect padding) vs 0.477 (square padding) for n on coco128; our single-image harness gives 0.471. It's an image-padding difference, not a bug.
+
 ### Check the setup still works: `smoke_test.py`
 Runs yolo26n on the bus photo. It should find 1 bus and 4 people, and it saves `bus_annotated.jpg`.
 ```bash
@@ -168,6 +190,6 @@ Open the `yolo-router` folder, open `detect.py`, and click ▶ (top right). If a
 ## Plan / next steps
 Done (see sections above): environment, early experiments, router foundation, evaluation harness, photo router v1 + optimisation pass, honest video timing, GitHub backup, report.
 
-Next on the Mac (2026-11-14): scoring against x for unlabelled images, video router (step 4), learned router (v2), check the ~0.01 gap vs `yolo val`.
+Done on the Mac (2026-11-14): scoring against x for unlabelled images, video router (step 4), learned router v2 (lost to v1), the ~0.01 gap vs `yolo val` (padding). Possible later: richer learned router, background-thread big model (option 3), ghost boxes for objects only the big model saw.
 Needs hardware: compile `.hef` on the lab PC, write `HailoBackend`, re-benchmark and re-tune on the Pi.
 Needs the professor: hardware availability, application and speed target, labelled domain data, success criterion.

@@ -8,6 +8,7 @@ Usage (with the venv active):
     python video.py --source videos/simple.mp4
     python video.py --source videos/cluttered.mp4 --model yolo26x.pt
     python video.py --source videos/cluttered.mp4 --conf 0.5 --no-save
+    python video.py --source videos/cluttered.mp4 --router      # the video router (configs/mac.yaml video_router)
 """
 
 import argparse
@@ -18,6 +19,7 @@ from pathlib import Path
 import cv2
 
 from yolo_router import load_config, make_detector
+from yolo_router.video_router import VideoRouter
 
 
 def short_name(model, cfg):
@@ -46,12 +48,19 @@ def main():
     parser.add_argument("--conf", type=float, default=0.25, help="minimum confidence to keep a box (0-1)")
     parser.add_argument("--config", default="mac", help="config in configs/ (mac, pi)")
     parser.add_argument("--no-save", action="store_true", help="don't write the annotated video")
+    parser.add_argument("--router", action="store_true", help="use the video router instead of one model")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     detector = make_detector(cfg)
-    model = short_name(args.model, cfg)
-    detector.warmup(model)  # load the model before the clock starts
+    router = None
+    if args.router:
+        router = VideoRouter(cfg, detector)
+        router.warmup()
+        model = f"router-{router.fast}+{router.big}"
+    else:
+        model = short_name(args.model, cfg)
+        detector.warmup(model)  # load the model before the clock starts
 
     cap = cv2.VideoCapture(args.source)
     if not cap.isOpened():
@@ -69,12 +78,21 @@ def main():
         ok, frame = cap.read()
         if not ok:
             break
-        dets = detector.detect(frame, model, conf=args.conf)
+        if router:
+            t0 = time.perf_counter()
+            dets = router.step(frame, out_conf=args.conf)
+            dets.ms = (time.perf_counter() - t0) * 1000   # whole router step: fast model (+ big model if run)
+        else:
+            dets = detector.detect(frame, model, conf=args.conf)
         if out_path:
             if writer is None:
                 h, w = frame.shape[:2]
                 writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps_in, (w, h))
             draw(frame, dets)
+            if router:
+                tag = "BIG MODEL" if dets.extra.get("ran_big") else "fast + tracking"
+                cv2.putText(frame, f"{tag}  lag {dets.extra.get('lag_ms', 0):.0f} ms", (10, 30),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255) if dets.extra.get("ran_big") else (0, 160, 0), 2)
             writer.write(frame)
         if i > 0:  # frame 0 is left out of the stats, as before
             det_ms.append(dets.ms)                                   # model time (pre/post-processing included)
@@ -89,7 +107,8 @@ def main():
         print("Not enough frames to report stats (need at least 2).")
         return
     avg = statistics.mean(det_ms)
-    print(f"Model:                    {model} ({cfg['models'][model]}), backend={cfg['backend']}")
+    label = model if router else f"{model} ({cfg['models'][model]})"
+    print(f"Model:                    {label}, backend={cfg['backend']}")
     print(f"Source:                   {args.source}")
     print(f"Frames processed:         {i} ({len(det_ms)} in stats, frame 0 skipped)")
     print(f"Avg detect time:          {avg:.1f} ms/frame (median {statistics.median(det_ms):.1f})")
@@ -97,7 +116,16 @@ def main():
     print(f"Avg whole-loop time:      {statistics.mean(frame_ms):.1f} ms/frame "
           f"(~{1000 / statistics.mean(frame_ms):.1f} FPS incl. reading/drawing/saving)")
     print(f"Avg detections per frame: {sum(counts) / len(counts):.1f}")
-    print(f"Real-time at 15 FPS?      {'yes' if avg <= 1000 / 15 else 'no'} (budget 66.7 ms)")
+    print(f"Real-time at 15 FPS?      {'yes' if avg <= 1000 / 15 else 'no'} (budget 66.7 ms, on average)")
+    if router:
+        log = router.log[1:]
+        lag, real_lag = 0.0, []
+        for ms in det_ms:                                  # lag behind the stream, from real step times
+            lag = max(0.0, lag + ms - 1000 / 15)
+            real_lag.append(lag)
+        print(f"Big-model frames:         {sum(e['big'] for e in log)} of {len(log)} "
+              f"({sum(e['big'] for e in log) / len(log):.0%})")
+        print(f"Max lag behind stream:    {max(real_lag):.0f} ms (real step times)")
     if out_path:
         print(f"Annotated video saved to: {out_path}")
 
