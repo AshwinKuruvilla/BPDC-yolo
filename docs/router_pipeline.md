@@ -1,6 +1,6 @@
 # yolo-router: pipeline, parameters and checks
 
-*State as of 2026-11-11. Every number below comes from `configs/mac.yaml`, the code in `yolo_router/`, or a measured run. All costs are **M1 Mac** costs; the Raspberry Pi 5 + AI HAT+ 2 will differ and must be re-measured.*
+*State as of 2026-11-14. Every number below comes from `configs/mac.yaml`, the code in `yolo_router/`, or a measured run. All costs are **M1 Mac** costs; the Raspberry Pi 5 + AI HAT+ 2 will differ and must be re-measured.*
 
 ---
 
@@ -165,7 +165,8 @@ Video can't use batching, because each frame needs its answer immediately.
 | Live router, batch of photos | s @ conf 0.1 (all) | l @ conf 0.25 (queued) | boxes ≥ 0.25 | `route_batch()` |
 | Accuracy measurement (mAP) | every model @ conf **0.001** | — | all boxes | mAP needs even weak boxes, as `yolo val` does |
 | Router simulation | cached s @ 0.001, features from boxes ≥ 0.1 | cached l @ 0.001 | — | Same `features()`/`score()` code as live |
-| Video (`video.py`) | one fixed model on every frame | — | boxes ≥ `--conf` (default 0.25) | **No video router yet** (step 4) |
+| Video router (`video.py --router`) | s @ conf 0.1 every frame | l @ `--conf`, when score ≥ 8 or 10 frames since l, and the time credit allows | boxes ≥ `--conf`; l's labels carried on tracked objects for 10 frames | Section 10 |
+| Video, single model (`video.py`) | one fixed model on every frame | — | boxes ≥ `--conf` (default 0.25) | Timing tool |
 | Raspberry Pi (`configs/pi.yaml`, not yet run) | `.hef` s @ conf 0.1 | `.hef` l | boxes ≥ **0.20** | Quantised models give lower confidences; `shrink_once: true`; costs and threshold to be re-tuned |
 
 ### Mac vs Pi configuration
@@ -348,28 +349,82 @@ Cross-class NMS parameters: overlap threshold 0.7 or 0.5, keeps the most confide
 | 13 | Clean-up re-checked on a second, larger set | Same conclusions on the 500 test set and the 2,000 final set |
 | 14 | `shrink_once` timing | First (noisy) test suggested 39%; careful interleaved test showed ~0–2 ms. Noise identified and rejected |
 | 15 | Backup | Private GitHub repo `AshwinKuruvilla/BPDC-yolo` matches local (files and commits) |
+| 16 | Pseudo-labels vs real labels (holdout, 28 policies) | Same ranking: Spearman 0.996, Pearson 0.997; gaps stretched ~2–2.5x |
+| 17 | Router tuned against x, checked with real labels | x allowed: 0.499 (just inside target, 58% of resamples). x excluded: 0.517 (= m) but only 3% cheaper |
+| 18 | Router v2 vs v1 at the same target (3,000 images, out-of-fold) | v2 73.2 / 73.8 ms vs v1 66.0 ms → v1 kept |
+| 19 | `yolo val` padding modes vs our harness (coco128, n) | rect 0.487, square 0.477, ours 0.471 → padding difference |
+| 20 | Video router: simulation vs live (cluttered.mp4) | Mean 43.8 vs 42.6 ms/frame; l on 11% vs 11%; max lag 133 vs 151 ms |
+| 21 | Video router leave-one-clip-out | Beats always-s on 2 of 3 held-out clips (+0.025, +0.011), ties on the third (−0.004) |
 
 ---
 
-## 10. Measuring when there are no known answers (planned)
+## 10. The video router (`video.py --router`)
 
-On the professor's own images there may be no labelled boxes, so mAP can't be computed directly.
+```mermaid
+flowchart TD
+    F[New frame] --> S1["Run s on the frame (conf 0.1)<br/>~33 ms"]
+    S1 --> CR["Time credit += 66.7 ms budget - time spent"]
+    CR --> SC["Uncertainty score (mid_low)"]
+    SC --> W{"score >= 8<br/>OR l not run for 10 frames?"}
+    W -->|no| TR
+    W -->|yes| C{"Credit covers l (~92 ms)?"}
+    C -->|no| TR["Update tracks with s's boxes<br/>replace labels with l's if l saw<br/>this object in the last 10 frames"]
+    C -->|yes| L["Run l on the frame (~92 ms)<br/>credit -= cost; store l's labels on tracks"]
+    TR --> OUT["Output boxes + log (time, lag, big?)"]
+    L --> OUT
+```
 
-| Method | How | Trust | Use for |
+| Parameter (`video_router:`) | Value | Meaning |
+|---|---|---|
+| `fast` | s | Model on every frame |
+| `big` | l | Model run when needed and affordable |
+| `score` / `trigger` | mid_low / 8 | Run l when s's uncertainty score ≥ 8 |
+| `refresh_frames` | 10 | …or when l hasn't run for 10 frames |
+| `carry_frames` | 10 | Reuse l's label on a tracked object for 10 frames |
+| Budget | 66.7 ms/frame (15 FPS) | From `profiles.video.target_fps` |
+| Time credit | earns 66.7 ms per frame, pays real time spent; capped at l's cost | Keeps the average within budget and the lag bounded |
+| `track_conf` / `match_iou` / `max_missing` | 0.25 / 0.3 / 10 | Boxes used for tracking / overlap to continue a track / frames before a track is dropped |
+
+**Tuning:** every model cached on every frame of 3 clips (1,574 frames; `cache_video.py`); 228 settings replayed through the real router code (`tune_video.py`), scored against x (conf ≥ 0.5); "real-time" = mean ≤ 66.7 ms and max lag ≤ 300 ms.
+
+| All 3 clips, against x | Agreement | Mean ms/frame | Max lag | Real-time |
+|---|---|---|---|---|
+| Always s | 0.677 | 33.9 | 0 ms | yes |
+| Always l | 0.736 | 91.9 | 23 s | no |
+| **Video router** | **0.715** | **43.8** | **133 ms** | **yes** (l on 11% of frames) |
+| Router without tracking (`carry 0`) | 0.704 | 43.8 | 133 ms | yes |
+| **Live, cluttered.mp4, real clock** | — | **42.6** | **151 ms** | **yes** (l on 11%) |
+
+Leave-one-clip-out: +0.025 (office), +0.011 (film set), −0.004 (iPhone clip) vs always-s. Caveats: only 3 clips; agreement with x stretches gaps ~2x; always-m scored below s against x on these clips, so clip-level scores are rough.
+
+---
+
+## 11. Measuring when there are no known answers
+
+| Method | How | Trust | Status |
 |---|---|---|---|
-| Hand-label a sample | 200–500 images; pre-draw with x, a person corrects (Label Studio / CVAT / Roboflow) | Highest | Final reported numbers |
-| Agreement with x (pseudo-labels) | Treat x's confident boxes (e.g. ≥ 0.5) as the answers; score the router against them | Medium: measures closeness to x, can't see x's own mistakes | Re-tuning thresholds on new images, automatically |
-| Human spot-check | Review a sample of outputs, count misses / wrong labels / duplicates | Qualitative | Sanity check after changes |
-| Label-free monitoring | Escalation rate, score distribution, s-vs-l disagreement from `router.log` | Warning lights only | Watching the router on the Pi |
-| Task metric | e.g. person count or alert accuracy vs a person's count | Depends on the task | If the application has a concrete goal |
+| Hand-label a sample | 200–500 images; pre-draw with x, a person corrects | Highest | Planned (needs domain images) |
+| **Agreement with x (pseudo-labels)** | x's boxes with conf ≥ 0.5 as the answers (`--pseudo x:0.5`) | Ranks like real labels (0.996) but gaps ~2–2.5x larger | **Built and validated**; used for the video router |
+| Human spot-check | Review a sample of outputs | Qualitative | Ongoing |
+| Label-free monitoring | Escalation rate, score distribution from the logs | Warning lights | Logs exist |
 
----
+Rules learned on COCO: never escalate to the reference model when tuning against it (it agrees with itself), and use a tolerance of ~0.04–0.05 against x for a real 0.02. With x excluded but the plain 0.02, the router came out safe (real mAP = m) but only 3% cheaper.
 
-## 11. Not built yet
+## 12. Router v2 (learned score): tried, not adopted
+
+| Version | Target learned | Out-of-fold correlation | Cost at the same accuracy target |
+|---|---|---|---|
+| v1 (hand-made: n_mid + 0.5·n_low) | — | — | **66.0 ms** |
+| v2 ridge, 20 features | boxes gained per image | 0.36 | 73.2 ms |
+| v2 ridge, 20 features | does l help? (yes/no) | 0.31 | 73.8 ms |
+
+Both learned models found n_mid (middling boxes) the strongest signal, which is what v1 already uses.
+
+## 13. Remaining work
 
 | Item | Status |
 |---|---|
-| Video router (15 FPS budget, background escalation + tracking) | Next (step 4) |
-| Learned uncertainty score (router v2) | Later |
-| Hailo backend, `.hef` compilation, Pi benchmarks and re-tuning | Needs the hardware and the lab PC |
-| Evaluation on the professor's domain images | Needs their data |
+| Hailo backend, `.hef` compilation, Pi benchmarks and re-tuning (photo and video) | Needs the hardware and the lab PC |
+| Evaluation on the professor's domain images | Needs their data (or hand-labelling) |
+| Big model in a background thread (video option 3) | Depends on whether the Hailo-10H can run two models at once |
+| Richer learned router | Optional; linear v2 didn't beat v1 |

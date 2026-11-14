@@ -20,7 +20,7 @@ from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, Prefo
 
 PROJ = Path(__file__).resolve().parent.parent
 OUT = PROJ / "docs" / "yolo-router_report.pdf"
-DATE = "7 November 2026"
+DATE = "14 November 2026"
 
 ACCENT = colors.HexColor("#1F4E79")
 LIGHT = colors.HexColor("#EAF1F8")
@@ -117,12 +117,15 @@ callout("<b>Headline result.</b> A router that runs YOLO26-s on every image and 
         "part in any decision. Measured with a real clock and photos processed in batches, it is <b>22% faster</b> "
         "(69.8 vs 89.9 ms per image). An earlier, smaller test had suggested a tie with m; the larger holdout "
         "corrected that. <b>All costs are from an M1 Mac</b>; the target hardware (Raspberry Pi 5 + AI HAT+ 2) will "
-        "have different cost ratios, so the router must be re-tuned there.")
+        "have different cost ratios, so the router must be re-tuned there. <b>For video</b>, a router that runs s on "
+        "every frame and l only when uncertain and affordable within a 15 FPS budget keeps real time (42.6 ms/frame "
+        "live) while closing about two-thirds of the s-to-l gap on three test clips.")
 story.append(Paragraph("Contents", H2))
 for line in ["1. Project goal, scope and decisions", "2. How YOLO works (background)", "3. Environment setup",
              "4. Early experiments: coco128, real photos, video", "5. Router design", "6. Router implementation",
-             "7. Evaluation method and baselines", "8. Router v1 results", "9. Target hardware: Raspberry Pi 5 + AI HAT+ 2",
-             "10. Limitations and known issues", "11. Plan and next steps",
+             "7. Evaluation method and baselines", "8. Router v1 results", "9. Video router",
+             "10. Scoring without labels, router v2, and the yolo val gap", "11. Target hardware: Raspberry Pi 5 + AI HAT+ 2",
+             "12. Limitations and known issues", "13. Plan and next steps",
              "Appendix A: command cheat sheet", "Appendix B: where everything is"]:
     P(line, SMALL)
 story.append(PageBreak())
@@ -303,8 +306,51 @@ table([["Technique", "Effect (2,000-image final set)", "Decision"],
        ["Resize large images once, reuse for the escalated model", "~0-2 ms on the Mac (within noise)", "Off on the Mac; on in the Pi config, to be measured"]],
       [55, 80, 35])
 
-# ================= 9 =================
-story.append(Paragraph("9. Target hardware: Raspberry Pi 5 + AI HAT+ 2", H1))
+# ================= 9 (video) =================
+story.append(Paragraph("9. Video router", H1))
+P("Video frames arrive on a schedule (15 FPS = 66.7 ms per frame), so the video router works to a <b>time budget</b>. "
+  "s runs on every frame (~33 ms on 720p frames). Each frame earns 66.7 ms of 'credit' and pays its real cost. "
+  "When s looks uncertain (mid_low >= 8) or l hasn't run for 10 frames, <b>and</b> the credit covers l (~92 ms), "
+  "l runs on that frame. A simple IoU tracker stores l's labels on the tracked objects and reuses them for 10 "
+  "frames, correcting s's labels in between.")
+story.append(KeepTogether([image(PROJ / "docs/figures/chart_video.png", 140),
+                           Paragraph("Figure 3: one step of the video router.", CAP), Spacer(1, 8)]))
+P("Tuned by replaying 228 settings over 1,574 cached frames from 3 clips, scored against x's boxes (no human labels "
+  "exist for these clips; see section 10):")
+table([["All 3 clips, against x", "Agreement", "Mean ms/frame", "Max lag", "Real-time 15 FPS"],
+       ["Always s", "0.677", "33.9", "0 ms", "yes"],
+       ["Always l", "0.736", "91.9", "23 s", "no"],
+       ["<b>Video router</b> (l on 11% of frames)", "<b>0.715</b>", "<b>43.8</b>", "<b>133 ms</b>", "<b>yes</b>"],
+       ["Router without tracking", "0.704", "43.8", "133 ms", "yes"],
+       ["<b>Live run, cluttered.mp4, real clock</b>", "-", "<b>42.6</b>", "<b>151 ms</b>", "<b>yes</b>"]], [58, 24, 30, 26, 32])
+bullets(["The router closes about two-thirds of the s-to-l gap while staying real-time; tracking adds +0.011.",
+         "Leave-one-clip-out: better than always-s on two held-out clips (+0.025, +0.011), a tie on the third (-0.004).",
+         "Caveats: only 3 clips; agreement with x stretches gaps about 2x, so real gains are likely about half; always-m "
+         "scored below s against x on these clips, a sign that clip-level pseudo scores are rough."])
+
+# ================= 10 (pseudo, v2, val gap) =================
+story.append(Paragraph("10. Scoring without labels, router v2, and the yolo val gap", H1))
+story.append(Paragraph("Scoring against x when there are no labels", H2))
+P("On images with no human labels (video, the professor's images), x's confident boxes (conf >= 0.5) can stand in "
+  "as the answers. Validated on the COCO holdout, where real labels exist:")
+bullets(["It ranks 28 models and router settings in the same order as real labels (Spearman 0.996), but on a stretched "
+         "scale: gaps are about 2-2.5x larger (always-m 0.844 vs 0.517 real).",
+         "Tuning against x with x allowed as an escalation target picks x (it agrees with itself): real holdout mAP 0.499, "
+         "only just inside the target. With x excluded and the same 0.02 tolerance, the router is safe (real mAP = m) "
+         "but only 3% cheaper.",
+         "Rules: exclude the reference model, and use a tolerance of ~0.04-0.05 against x for a real 0.02."])
+story.append(Paragraph("Router v2: a learned uncertainty score (not adopted)", H2))
+table([["Version", "Learned target", "Out-of-fold correlation", "Cost at the same target"],
+       ["v1: n_mid + 0.5 n_low", "-", "-", "<b>66.0 ms</b>"],
+       ["v2: ridge, 20 features", "boxes gained per image", "0.36", "73.2 ms"],
+       ["v2: ridge, 20 features", "does l help? (yes/no)", "0.31", "73.8 ms"]], [46, 46, 38, 40])
+P("Both learned models found n_mid (middling boxes) the strongest signal, which is what v1 uses. v1 stays.")
+story.append(Paragraph("Why our mAP reads ~0.01 below yolo val", H2))
+P("Ultralytics' own val on coco128 (yolo26n) gives 0.487 with rectangular padding and 0.477 with square padding; our "
+  "single-image harness gives 0.471. The gap is an image-padding difference, not a scoring bug.")
+
+# ================= 11 (hardware) =================
+story.append(Paragraph("11. Target hardware: Raspberry Pi 5 + AI HAT+ 2", H1))
 bullets(["The Pi 5 has a GPU (VideoCore VII), but it is for graphics; PyTorch cannot use it, and the CPU alone runs YOLO at only a few FPS.",
          "The <b>AI HAT+ 2</b> adds a <b>Hailo-10H NPU</b> (40 TOPS INT4, 8 GB on-board RAM, PCIe). The router logic runs on the Pi's CPU; YOLO runs on the NPU.",
          "The NPU cannot run .pt files. Each model is compiled to a <b>.hef</b> file, for one fixed input size."])
@@ -320,7 +366,7 @@ bullets(["Export with " + TT('model.export(format="hailo")') + " (supported by t
          "Implications: per-model costs and thresholds must be re-measured on the Pi; whether several models can stay loaded at once (cheap switching) and whether l/x compile well is unverified; tiling is favoured over larger input sizes because each .hef has a fixed size."])
 
 # ================= 10 =================
-story.append(Paragraph("10. Limitations and known issues", H1))
+story.append(Paragraph("12. Limitations and known issues", H1))
 callout("<b>Most important:</b> all cost results are from the M1 Mac. The 20% saving depends on the Mac's cost ratios "
         "(especially s being almost as cheap as n). The Hailo-10H's ratios could be very different, and quantisation "
         "shifts exactly the middling confidences the router counts. Treat the result as 'the method works', not 'the "
@@ -337,14 +383,15 @@ table([["Issue", "Impact", "Plan"],
       [52, 62, 56])
 
 # ================= 11 =================
-story.append(Paragraph("11. Plan and next steps", H1))
+story.append(Paragraph("13. Plan and next steps", H1))
 table([["Step", "Status", "Work"],
        ["1. Foundation", "Done", "detect() interface, configs, honest timing, benchmark."],
        ["2. Evaluation harness", "Done", "COCO baselines, caching, disjoint tuning/test sets, oracle."],
        ["3. Photo router v1", "Done", "s-first cascade; 18% cheaper than m for -0.010 mAP on an untouched holdout (Mac); batching avoids switching cost."],
-       ["4. Video router", "Next", "15 FPS budget; first model every frame; big model in background + tracking (fallback: every k frames)."],
+       ["4. Video router", "Done", "s every frame, l within the 15 FPS credit, tracking; 42.6 ms/frame live. Background-thread variant depends on the Hailo."],
        ["5. Output clean-up", "Tested", "Cross-class NMS available as an option; per-class thresholds rejected."],
-       ["6. Router v2", "Later", "Learned uncertainty score from decision logs."],
+       ["6. Router v2", "Tried", "Learned linear score lost to v1 (73 vs 66 ms at the same target); v1 kept."],
+       ["-. Scoring without labels", "Done", "Pseudo-labels from x validated on COCO (ranking 0.996); used for video."],
        ["7. Pi deployment", "Needs hardware", "Compile .hef on the lab PC, write HailoBackend, benchmark and re-tune on the Pi."]],
       [36, 26, 108])
 story.append(Paragraph("Open questions for the professor", H2))
