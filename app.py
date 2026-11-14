@@ -25,7 +25,8 @@ from yolo_router.video_router import VideoRouter
 
 ROOT = Path(__file__).resolve().parent
 FIG = ROOT / "docs" / "figures"
-CFG = load_config(os.environ.get("ROUTER_CONFIG", "mac"))
+# On Hugging Face Spaces (SPACE_ID is set there) use the CPU demo config; locally the Mac config.
+CFG = load_config(os.environ.get("ROUTER_CONFIG", "hf" if os.environ.get("SPACE_ID") else "mac"))
 DETECTOR = make_detector(CFG)
 ROUTER = Router(CFG, DETECTOR)
 RC = CFG["router"]
@@ -34,7 +35,19 @@ BIG = RC["levels"][0]["model"]
 NAMES = {"n": "YOLO26-n (nano)", "s": "YOLO26-s (small)", "m": "YOLO26-m (medium)",
          "l": "YOLO26-l (large)", "x": "YOLO26-x (extra large)"}
 MODES = ["Router (s, then l if unsure)"] + [NAMES[m] for m in ["n", "s", "m", "l", "x"]]
-MAX_VIDEO_SECONDS = int(os.environ.get("MAX_VIDEO_SECONDS", "15"))
+DEMO = CFG.get("demo", {})
+EMULATE = bool(DEMO.get("emulate_costs", False))   # on a CPU server: also report Mac-equivalent times
+COSTS = CFG["costs_ms"]
+MAX_VIDEO_SECONDS = int(os.environ.get("MAX_VIDEO_SECONDS", DEMO.get("max_video_seconds", 15)))
+DEFAULT_VIDEO_SECONDS = min(DEMO.get("default_video_seconds", 8), MAX_VIDEO_SECONDS)
+# Example files: a bundled examples/ folder (used on the hosted demo), else the local trial folders.
+EX_DIR = ROOT / "examples"
+PHOTO_EXAMPLES = (sorted(str(p) for p in EX_DIR.glob("*.jp*g")) if EX_DIR.exists() else
+                  [str(ROOT / "trialpers" / f) for f in ["dog_statue_bronze.jpg", "dogs_watching_dog_on_tv.jpeg",
+                   "crowded_street_pedestrians.jpg", "snowy_crosswalk_cars_people_umbrella.jpg",
+                   "desk_laptop_phone_clutter.jpg", "dog_standing_on_dirt.jpg"] if (ROOT / "trialpers" / f).exists()])
+VIDEO_EXAMPLES = (sorted(str(p) for p in EX_DIR.glob("*.mp4")) if EX_DIR.exists() else
+                  [str(p) for p in [ROOT / "videos" / "simple.mp4", ROOT / "videos" / "cluttered.mp4"] if p.exists()])
 
 
 def _model_of(mode):
@@ -65,7 +78,8 @@ def run_photo(image, mode, conf):
     if model:  # one fixed model
         d = DETECTOR.detect(bgr, model, conf=conf)
         img = _annotate(bgr, d)
-        md = (f"### {NAMES[model]}\n**{len(d)} objects** ({d.summary()}) in **{d.ms:.0f} ms**.\n\n"
+        mac = f" (about **{COSTS[model]:.0f} ms** on the Mac)" if EMULATE else ""
+        md = (f"### {NAMES[model]}\n**{len(d)} objects** ({d.summary()}) in **{d.ms:.0f} ms** on this server{mac}.\n\n"
               f"No routing: this model always runs.")
         return img, img, md, _table(d)
     # router: show what the fast model saw and what the router returned
@@ -84,7 +98,9 @@ def run_photo(image, mode, conf):
           f"**{f['n_mid']} middling** (0.25 to 0.5), **{f['n_low']} faint** (0.1 to 0.25).\n"
           f"2. **Uncertainty score** = middling + half of faint = {f['n_mid']} + 0.5 x {f['n_low']} = **{sc:.1f}**.\n"
           f"3. {verdict}\n\n"
-          f"Result: **{len(final)} objects** ({final.summary()}) in **{ms:.0f} ms** on this computer.")
+          f"Result: **{len(final)} objects** ({final.summary()}) in **{ms:.0f} ms** on this computer"
+          + (f" (about **{COSTS[RC['first']] + (COSTS[esc] if esc else 0):.0f} ms** on the Mac)" if EMULATE else "")
+          + ".")
     return first_img, _annotate(bgr, final), md, _table(final)
 
 
@@ -130,7 +146,7 @@ def run_video(path, mode, seconds, progress=gr.Progress()):
         DETECTOR.warmup(model)
     tmp = Path(tempfile.mkdtemp())
     raw, out = tmp / "raw.mp4", tmp / "annotated.mp4"
-    writer, ms, big, counts = None, [], [], []
+    writer, ms, big, counts, real = None, [], [], [], []
     lag, max_lag = 0.0, 0.0
     for i in progress.tqdm(range(total), desc="Processing frames"):
         ok, frame = cap.read()
@@ -144,6 +160,9 @@ def run_video(path, mode, seconds, progress=gr.Progress()):
             d = DETECTOR.detect(frame, model, conf=CFG.get("conf", 0.25))
             ran_big = False
         step = (time.perf_counter() - t0) * 1000
+        real.append(step)
+        if EMULATE:  # what this frame would have cost on the Mac
+            step = COSTS[vr.fast] + (COSTS[vr.big] if ran_big else 0) if vr else COSTS[model]
         if i > 0:  # frame 0 includes warm-up
             ms.append(step); big.append(ran_big); counts.append(len(d))
             lag = max(0.0, lag + step - budget)
@@ -164,9 +183,11 @@ def run_video(path, mode, seconds, progress=gr.Progress()):
     _to_browser_mp4(raw, out)
     mean = statistics.mean(ms)
     keeps_up = mean <= budget and max_lag <= 300
+    timing = "Mac-equivalent time" if EMULATE else "Average time"
     md = (f"### {'Video router' if vr else NAMES[model]}\n"
           f"- Frames processed: **{len(ms) + 1}** ({len(ms) / fps:.1f} s of video)\n"
-          f"- Average time per frame: **{mean:.1f} ms** (about {1000 / mean:.0f} frames per second)\n"
+          f"- {timing} per frame: **{mean:.1f} ms** (about {1000 / mean:.0f} frames per second)\n"
+          + (f"- This free CPU server actually took **{statistics.mean(real[1:]):.0f} ms** per frame (no GPU)\n" if EMULATE else "")
           + (f"- Big model (l) ran on **{sum(big)} frames ({sum(big) / len(big):.0%})**; the other frames used s plus tracking\n" if vr else "")
           + f"- Furthest behind the live stream: **{max_lag:.0f} ms**\n"
           f"- Keeps up with **15 FPS** real time: **{'yes' if keeps_up else 'no'}**\n"
@@ -285,7 +306,8 @@ so there the router mainly adds a safety margin.
 def build():
     with gr.Blocks(title="yolo-router demo") as demo:
         gr.Markdown("# yolo-router: choosing the right YOLO model for each image\n"
-                    "A BITS Pilani Dubai project. Start with **How it works**, then try **Photo** and **Video**.")
+                    "A BITS Pilani Dubai project. Start with **How it works**, then try **Photo** and **Video**."
+                    + (f"\n\n> {DEMO['note']}" if DEMO.get("note") else ""))
         with gr.Tab("How it works"):
             gr.Markdown(HOW_INTRO)
             gr.Image(str(FIG / "chart_overview.png"), show_label=False, interactive=False, buttons=[])
@@ -311,12 +333,8 @@ def build():
                     p_md = gr.Markdown()
                     p_tab = gr.Dataframe(headers=["object", "confidence", "x1", "y1", "x2", "y2"], label="Detections",
                                          interactive=False)
-            examples = [str(p) for p in [ROOT / "trialpers" / f for f in
-                        ["dog_statue_bronze.jpg", "dogs_watching_dog_on_tv.jpeg", "crowded_street_pedestrians.jpg",
-                         "snowy_crosswalk_cars_people_umbrella.jpg", "desk_laptop_phone_clutter.jpg",
-                         "dog_standing_on_dirt.jpg"]] if p.exists()]
-            if examples:
-                gr.Examples(examples, inputs=p_in, label="Example photos")
+            if PHOTO_EXAMPLES:
+                gr.Examples(PHOTO_EXAMPLES, inputs=p_in, label="Example photos")
             p_btn.click(run_photo, [p_in, p_mode, p_conf], [p_first, p_final, p_md, p_tab])
 
         with gr.Tab("Video"):
@@ -325,16 +343,15 @@ def build():
                     v_in = gr.Video(label="Video", sources=["upload"])
                     v_mode = gr.Radio(["Video router (s every frame, l when needed)"] + [NAMES[m] for m in ["n", "s", "l"]],
                                       value="Video router (s every frame, l when needed)", label="What to run")
-                    v_sec = gr.Slider(2, MAX_VIDEO_SECONDS, value=min(8, MAX_VIDEO_SECONDS), step=1,
+                    v_sec = gr.Slider(2, MAX_VIDEO_SECONDS, value=DEFAULT_VIDEO_SECONDS, step=1,
                                       label="Seconds of video to process")
                     v_btn = gr.Button("Run", variant="primary")
                 with gr.Column(scale=2):
                     v_out = gr.Video(label="Annotated video", interactive=False)
                     v_md = gr.Markdown()
                     v_plot = gr.Image(label="Time per frame", interactive=False)
-            vids = [str(p) for p in [ROOT / "videos" / "simple.mp4", ROOT / "videos" / "cluttered.mp4"] if p.exists()]
-            if vids:
-                gr.Examples(vids, inputs=v_in, label="Example clips (stock footage)")
+            if VIDEO_EXAMPLES:
+                gr.Examples(VIDEO_EXAMPLES, inputs=v_in, label="Example clips (stock footage)")
             v_btn.click(run_video, [v_in, v_mode, v_sec], [v_out, v_md, v_plot])
 
         with gr.Tab("Results"):
@@ -346,8 +363,31 @@ def build():
     return demo
 
 
+def _load_users(path):
+    """Logins for the shared link, one 'username:password' per line in a private, gitignored file."""
+    users = []
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and ":" in line:
+            u, pw = line.split(":", 1)
+            users.append((u.strip(), pw.strip()))
+    return users
+
+
 if __name__ == "__main__":
     for m in {RC["first"], BIG, CFG["video_router"]["fast"], CFG["video_router"]["big"]}:
         DETECTOR.warmup(m)
-    build().launch(server_name="127.0.0.1", server_port=int(os.environ.get("PORT", "7860")),
-                   theme=gr.themes.Soft(), show_error=True)
+    share = os.environ.get("SHARE") == "1"
+    auth = None
+    if share:
+        # A temporary public *.gradio.live link to this computer. Never share without a login.
+        auth_file = ROOT / ".demo_auth"
+        if not auth_file.exists():
+            raise SystemExit("SHARE=1 needs a .demo_auth file with 'username:password' lines.")
+        auth = _load_users(auth_file)
+        if not auth:
+            raise SystemExit(".demo_auth has no 'username:password' lines.")
+    build().launch(server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
+                   server_port=int(os.environ.get("PORT", "7860")),
+                   theme=gr.themes.Soft(), show_error=True, share=share, auth=auth,
+                   auth_message="yolo-router demo (BITS Pilani Dubai). Please log in with the details you were sent.")

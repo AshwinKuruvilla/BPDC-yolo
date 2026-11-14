@@ -1,0 +1,61 @@
+# Hugging Face Spaces demo (free CPU, no GPU). Decisions use the Mac costs below so the router behaves as on the Mac.
+backend: ultralytics
+device: cpu
+
+# Short name -> weights file. The router refers to models by short name only.
+models:
+  n: yolo26n.pt
+  s: yolo26s.pt
+  m: yolo26m.pt
+  l: yolo26l.pt
+  x: yolo26x.pt
+
+imgsz: 640
+conf: 0.25   # default confidence threshold for detections the router sees
+iou: 0.7     # NMS overlap threshold
+
+# Real wall-clock ms per image for each model, measured on THIS machine by benchmark.py.
+# The router uses these as the "cost" of each model. Fill in from benchmark.py output.
+# Measured 2026-11-07: medians over 100 COCO val2017 images x 2 reps (benchmark.py --limit 100 --reps 2).
+costs_ms: {n: 26.0, s: 36.9, m: 80.6, l: 103.8, x: 185.0}
+
+# Photo router (step 3). score and levels are filled in by tune_router.py.
+router:
+  first: s               # always run this model first (s beats n here: only ~7 ms dearer on the Mac, far more accurate)
+  score: mid_low         # which uncertainty score (see yolo_router/router.py SCORES)
+  levels:                # escalate to `model` when score >= threshold (highest level reached wins)
+    # Tuned 2026-11-07 on 3,000 images (seed0 + seed1_test + seed2_final), fine search, margin 0.005:
+    # 0.509 @ 66.0 ms vs always-m 0.523 @ 80.6. Locked before checking the untouched holdout set.
+    - {threshold: 5.5, model: l}
+  shrink_once: false     # resize big images to imgsz once, reuse for the escalated model (see README)
+  small_area: 0.003      # box area / image area below this counts as a small object
+  cross_iou: 0.6         # overlap above this with different classes counts as a conflict
+
+# Video router (step 4): fast model every frame, big model when the 15 FPS budget allows, tracking in between.
+# Tuned 2026-11-14 by tune_video.py on 3 clips (1,574 frames) against x (conf >= 0.5): agreement 0.715 vs
+# always-s 0.677 and always-l 0.736; mean 43.8 ms/frame, max lag 133 ms, l on 11% of frames.
+video_router:
+  fast: s                # model on every frame
+  big: l                 # model run when uncertain/due and the time credit allows
+  score: mid_low         # same uncertainty score as the photo router
+  trigger: 8             # run big when score >= this (.inf = only on refresh)
+  refresh_frames: 10     # ...or when big hasn't run for this many frames (.inf = never)
+  carry_frames: 10       # reuse big's labels on tracked objects for this many frames (0 = no tracking help)
+  track_conf: 0.25       # boxes used for tracking
+  match_iou: 0.3         # overlap needed to continue a track
+  max_missing: 10        # drop a track after this many frames unseen
+  time_source: config    # use the Mac cost table: this CPU server is much slower than the Mac
+
+profiles:
+  photo:
+    reference_model: m       # aim for this model's accuracy...
+    max_map_drop: 0.02       # ...within this much mAP50-95, at the lowest average cost
+  video:
+    target_fps: 15           # must keep this frame rate (66.7 ms per frame)
+
+# Demo-only settings (app.py)
+demo:
+  emulate_costs: true      # report Mac-equivalent timing next to this server's real time
+  max_video_seconds: 10
+  default_video_seconds: 4
+  note: "Running on a free CPU server with no GPU, so it is several times slower than the Mac. The router makes the same decisions it would on the Mac, and 'Mac-equivalent' times are shown alongside."

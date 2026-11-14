@@ -21,3 +21,6 @@ runs/
 # Personal test photos (keep out of git)
 trialpers/
 
+
+# Demo login details for the shared link (private)
+.demo_auth

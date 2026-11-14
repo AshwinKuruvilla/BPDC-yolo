@@ -120,7 +120,14 @@ A Gradio web app with four tabs: **How it works** (plain-language pipeline expla
 ```bash
 python app.py
 ```
-Then open http://127.0.0.1:7860. Hosting on Hugging Face Spaces is planned after approval (it will need a CPU config: no GPU there).
+Then open http://127.0.0.1:7860.
+
+**Sharing with the professor and teammate (current setup, 2026-11-14):** a temporary, password-protected public link served from this Mac:
+```bash
+SHARE=1 python app.py
+```
+It prints a `https://....gradio.live` link (valid up to 1 week, **only while the Mac is on and the app is running**; a new link each restart, so resend it). Logins are read from `.demo_auth` (one `username:password` per line, gitignored, chmod 600). Without a login the link returns 401.
+**Hugging Face Spaces:** Gradio Spaces now need a PRO subscription (402 Payment Required on create, 2026-11-14), so it isn't hosted there. `configs/hf.yaml` (CPU, Mac-equivalent timing) and `deploy/build_space.py` (builds a 25.6 MB Space with Pexels-only examples) are ready if PRO is ever bought; the CPU build was tested locally.
 
 ### Test on unseen, non-COCO images: Pascal VOC 2007 (2026-11-14)
 4,952 photos / 12,032 objects from a different source (Oxford, 2007), never seen by the COCO-trained models; all 20 VOC classes map to COCO classes ("difficult" objects excluded). Data: `~/datasets/voc2007/VOCdevkit/VOC2007` (438 MB zip from Ultralytics' GitHub mirror).
