@@ -41,6 +41,10 @@ def main():
     print(f"{'model':<6} {'median ms':>10} {'mean ms':>9} {'min':>7} {'max':>7} {'~FPS':>6}")
     for name in models:
         detector.warmup(name)  # first run includes one-off setup; keep it out of the numbers
+        # The Mac GPU also sets itself up again for each new image size, so warm up on real images too;
+        # otherwise small samples (e.g. --limit 5) report several times the true cost.
+        for img in images[:min(len(images), 10)]:
+            detector.detect(img, name)
         times = [detector.detect(img, name).ms for _ in range(args.reps) for img in images]
         med = statistics.median(times)
         costs[name] = round(med, 1)

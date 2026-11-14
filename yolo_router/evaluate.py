@@ -103,6 +103,35 @@ def load_coco_json(json_path):
     return gt, names
 
 
+# Pascal VOC's 20 classes -> YOLO's COCO class ids. Every VOC class exists in COCO.
+VOC_TO_COCO = {"person": 0, "bicycle": 1, "car": 2, "motorbike": 3, "aeroplane": 4, "bus": 5, "train": 6,
+               "boat": 8, "bird": 14, "cat": 15, "dog": 16, "horse": 17, "sheep": 18, "cow": 19,
+               "bottle": 39, "chair": 56, "sofa": 57, "pottedplant": 58, "diningtable": 60, "tvmonitor": 62}
+
+
+def load_voc(annotations_dir, files):
+    """Pascal VOC XML annotations -> {file_name: (xyxy, cls)} with COCO class ids.
+    Objects marked 'difficult' are left out, as in VOC's own evaluation (a model box on one then counts
+    as a false alarm here, slightly stricter than official VOC scoring, equally for every model).
+    mAP is only computed over classes present in the labels, so detections of COCO classes VOC never
+    labels (cups, phones, ...) are ignored rather than counted as wrong."""
+    import xml.etree.ElementTree as ET
+    gt = {}
+    for f in files:
+        root = ET.parse(Path(annotations_dir) / (Path(f).stem + ".xml")).getroot()
+        boxes, classes = [], []
+        for obj in root.iter("object"):
+            if int(obj.findtext("difficult", "0")):
+                continue
+            b = obj.find("bndbox")
+            # VOC pixel coordinates start at 1
+            boxes.append([float(b.findtext(k)) - (1 if k in ("xmin", "ymin") else 0)
+                          for k in ("xmin", "ymin", "xmax", "ymax")])
+            classes.append(VOC_TO_COCO[obj.findtext("name").strip()])
+        gt[f] = (np.array(boxes, dtype=np.float32).reshape(-1, 4), np.array(classes, dtype=int))
+    return gt
+
+
 def load_yolo_labels(images_dir, labels_dir, image_shapes):
     """YOLO-format labels (class cx cy w h, normalised 0-1) -> {file_name: (xyxy, cls)} in pixels.
     image_shapes: {file_name: (height, width)}."""

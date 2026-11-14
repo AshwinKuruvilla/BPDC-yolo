@@ -115,6 +115,28 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 - An n-first router overfits (passed tuning, failed test). s-first wins on the Mac because s costs only ~11 ms more than n. Re-check on the Pi.
 - The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All costs are Mac costs.
 
+### Test on unseen, non-COCO images: Pascal VOC 2007 (2026-11-14)
+4,952 photos / 12,032 objects from a different source (Oxford, 2007), never seen by the COCO-trained models; all 20 VOC classes map to COCO classes ("difficult" objects excluded). Data: `~/datasets/voc2007/VOCdevkit/VOC2007` (438 MB zip from Ultralytics' GitHub mirror).
+```bash
+python evaluate_models.py --dataset voc07 --n-images 0
+```
+```bash
+python final_check.py --eval runs/eval/voc07_4952_seed0.pkl
+```
+| VOC 2007 test | mAP50-95 | mAP50 | Real ms |
+|---|---|---|---|
+| n | 0.626 | 0.813 | 27.7 |
+| s | 0.689 | 0.861 | 36.9 |
+| m | 0.709 | 0.873 | 83.4 |
+| l | 0.717 | 0.875 | 107.1 |
+| x | 0.727 | 0.881 | 185.7 |
+
+- **The COCO-tuned photo router transfers unchanged:** 0.695 vs always-m 0.709 (−0.014, bootstrap 95% −0.018 to −0.009, inside target in 99%), **31% cheaper** (55.6 vs 80.6 ms), escalates 18%. Real clock on 400 VOC images: router 61.2 ms one-at-a-time (−33%), 68.0 batched (−26%) vs always-m 91.8.
+- **Re-tuning on VOC didn't beat it:** tuned on half A, tested on half B: 0.694 @ 58.2 ms vs the COCO-tuned 0.693 @ 55.2 ms.
+- **But VOC is easy:** the s-to-m gap is only 0.020, so always-s (0.689) sits exactly on the target. Here the router mostly adds a safety margin (+0.006 over s), not savings over s. The router's value depends on how hard the data is.
+- **Pseudo-labels hold on VOC too:** ranking agreement 0.989.
+- Whole-program check: every script ran. Fixed: `detect.py` now accepts short model names (`--model s`); `benchmark.py` warms up on real images (small samples had reported ~8x the true cost because the Mac GPU re-initialises for each new image size).
+
 ### Video router (step 4)
 `yolo_router/video_router.py` + `tracking.py`: **s on every frame**; **l** runs on a frame when s looks unsure (mid_low >= 8) or l hasn't run for 10 frames, **and** the 15 FPS time credit covers it (each frame earns 66.7 ms and pays its real cost). A simple IoU tracker carries l's labels onto the tracked objects for 10 frames. Settings: `video_router:` in the config.
 ```bash

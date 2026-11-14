@@ -2,7 +2,7 @@
 
 Usage (with the venv active):
     python detect.py                                   # yolo26m on trialpers/
-    python detect.py --model yolo26n.pt                # choose a model size
+    python detect.py --model yolo26n.pt                # choose a model size (or just: --model n)
     python detect.py --source trialpers/desk_laptop_phone_clutter.jpg
     python detect.py --conf 0.5                        # only show confident detections
     python detect.py --no-open                         # don't open Preview
@@ -17,13 +17,15 @@ from ultralytics import YOLO
 
 def main():
     parser = argparse.ArgumentParser(description="Run YOLO26 and view the boxes.")
-    parser.add_argument("--model", default="yolo26m.pt", help="e.g. yolo26n.pt, yolo26s.pt, yolo26m.pt, yolo26l.pt, yolo26x.pt")
+    parser.add_argument("--model", default="yolo26m.pt", help="yolo26n.pt ... yolo26x.pt, or just n / s / m / l / x")
     parser.add_argument("--source", default="trialpers/", help="an image, or a folder of images")
     parser.add_argument("--conf", type=float, default=0.25, help="minimum confidence to keep a box (0-1)")
     parser.add_argument("--no-open", action="store_true", help="don't open the annotated images in Preview")
     args = parser.parse_args()
 
-    model = YOLO(args.model)
+    # accept short names (n, s, m, l, x) like video.py does
+    short = {k: f"yolo26{k}.pt" for k in "nsmlx"}
+    model = YOLO(short.get(args.model, args.model))
 
     # save=True draws the boxes + confidences onto copies of the images in runs/detect/predict-N.
     results = model.predict(args.source, device="mps", conf=args.conf, save=True, verbose=False)

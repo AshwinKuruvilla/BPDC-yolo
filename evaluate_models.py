@@ -21,13 +21,16 @@ from pathlib import Path
 import cv2
 
 from yolo_router import load_config, make_detector
-from yolo_router.evaluate import Scorer, load_coco_json, load_yolo_labels
+from yolo_router.evaluate import Scorer, load_coco_json, load_voc, load_yolo_labels
 
 DATASETS = {
     "coco": {"images": "~/datasets/coco/val2017",
              "json": "~/datasets/coco/annotations/instances_val2017.json"},
     "coco128": {"images": "~/datasets/coco128/images/train2017",
                 "labels": "~/datasets/coco128/labels/train2017"},
+    # Pascal VOC 2007 test: a different source from COCO, never seen by the COCO-trained models
+    "voc07": {"images": "~/datasets/voc2007/VOCdevkit/VOC2007/JPEGImages",
+              "voc": "~/datasets/voc2007/VOCdevkit/VOC2007/Annotations"},
 }
 EVAL_CONF = 0.001  # mAP needs (almost) every prediction, like `yolo val`; the router applies its own thresholds
 
@@ -40,6 +43,8 @@ def load_dataset(name, n_images, seed, exclude=()):
         files = sorted(random.Random(seed).sample(files, n_images))  # fixed seed: same subset every run
     if "json" in d:
         gt, names = load_coco_json(d["json"])
+    elif "voc" in d:
+        return d["images"], files, load_voc(d["voc"], files), None
     else:
         shapes = {f: cv2.imread(str(d["images"] / f)).shape[:2] for f in files}
         gt, names = load_yolo_labels(d["images"], d["labels"], shapes), None
