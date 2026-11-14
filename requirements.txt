@@ -39,3 +39,5 @@ ultralytics==8.4.189
 ultralytics-platform==0.1.94
 ultralytics-thop==2.2.3
 urllib3==2.8.0
+gradio==6.32.0
+imageio-ffmpeg==0.8.1

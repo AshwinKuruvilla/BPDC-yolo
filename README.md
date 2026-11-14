@@ -115,6 +115,13 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 - An n-first router overfits (passed tuning, failed test). s-first wins on the Mac because s costs only ~11 ms more than n. Re-check on the Pi.
 - The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All costs are Mac costs.
 
+### Demo app (local web page): `app.py`
+A Gradio web app with four tabs: **How it works** (plain-language pipeline explanation with flowcharts, for the professor), **Photo** (upload or pick an example; router or any single model; shows what s saw, the uncertainty score and the decision, the final boxes and a table), **Video** (router or single model on a clip, up to 15 s; annotated video, % frames where l ran, ms/frame, lag, a time-per-frame chart), **Results** (scorecards and plots). Runs locally only; not on the internet.
+```bash
+python app.py
+```
+Then open http://127.0.0.1:7860. Hosting on Hugging Face Spaces is planned after approval (it will need a CPU config: no GPU there).
+
 ### Test on unseen, non-COCO images: Pascal VOC 2007 (2026-11-14)
 4,952 photos / 12,032 objects from a different source (Oxford, 2007), never seen by the COCO-trained models; all 20 VOC classes map to COCO classes ("difficult" objects excluded). Data: `~/datasets/voc2007/VOCdevkit/VOC2007` (438 MB zip from Ultralytics' GitHub mirror).
 ```bash
