@@ -104,7 +104,7 @@ python final_check.py --eval runs/eval/coco_2000_seed3_holdout.pkl
 python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eval/coco_2000_seed2_final.pkl
 ```
 
-**Reportable result (holdout, 2026-11-07):** router (s first, escalate to l when mid_low >= 5.5; tuned on the 3,000 other images with a 0.005 margin) gets **0.507 mAP50-95 at 66.3 ms (cost model) vs always-m 0.517 at 80.6 ms**: **18% cheaper for 0.010 lower mAP** (bootstrap 95% range -0.017 to -0.005; inside the 0.02 target in 100% of resamples). Escalates 28% of images. Real clock on 400 holdout images: always-m 89.9 ms, router one-at-a-time 76.5 ms (15%, varies run to run), **router batched 69.8 ms (22%, steady)**.
+**Reportable result (holdout, 2026-11-07):** *(see CORRECTION 2026-11-30: savings are vs always-m / tuned-on-clip best)* router (s first, escalate to l when mid_low >= 5.5; tuned on the 3,000 other images with a 0.005 margin) gets **0.507 mAP50-95 at 66.3 ms (cost model) vs always-m 0.517 at 80.6 ms**: **18% cheaper for 0.010 lower mAP** (bootstrap 95% range -0.017 to -0.005; inside the 0.02 target in 100% of resamples). Escalates 28% of images. Real clock on 400 holdout images: always-m 89.9 ms, router one-at-a-time 76.5 ms (15%, varies run to run), **router batched 69.8 ms (22%, steady)**.
 
 **What the optimisation pass found:**
 - The first 500-image test set flattered the router: it "tied" m there (0.560 vs 0.559) but was -0.023 on a 2,000-image set, just missing the target. Small test sets and squeezing the threshold to the target line both made it optimistic. Fix: tune on more data with a safety margin, confirm on an untouched set.
@@ -123,7 +123,7 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 
 `yolo_router/hailo_backend.py` runs s and l on one shared chip connection (Ultralytics' own backend opens one per model). Confidence bands are in `router.bands`. `video.py --source picam` or a USB camera number reads a camera.
 
-**CORRECTION (2026-11-30):** the 18% (COCO) and 31% (VOC) savings are against always-m. Against a RANDOM s/m mix of the same accuracy the router is only ~7% cheaper on the COCO holdout and ~2% dearer on VOC. The 0.715 video score was the best of 228 settings on 3 clips; replays with other timings gave 0.677-0.700. The report, Word doc, demo text and other sections here still show the old framing.
+**CORRECTION (2026-11-30):** At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy. Video: 0.715 was the best of 228 settings on the same 3 clips; replaying it with other timings gave 0.677 to 0.700 (always-s 0.677), so the gain over always-s, and the +0.011 from tracking, may be noise. `final_check.py` now reports the random-mix comparison.
 
 ### Demo app (local web page): `app.py`
 A Gradio web app with four tabs: **How it works** (plain-language pipeline explanation with flowcharts, for the professor), **Photo** (upload or pick an example; router or any single model; shows what s saw, the uncertainty score and the decision, the final boxes and a table), **Video** (router or single model on a clip, up to 15 s; annotated video, % frames where l ran, ms/frame, lag, a time-per-frame chart), **Results** (scorecards and plots). Runs locally only; not on the internet.
@@ -155,7 +155,7 @@ python final_check.py --eval runs/eval/voc07_4952_seed0.pkl
 | l | 0.717 | 0.875 | 107.1 |
 | x | 0.727 | 0.881 | 185.7 |
 
-- **The COCO-tuned photo router transfers unchanged:** 0.695 vs always-m 0.709 (−0.014, bootstrap 95% −0.018 to −0.009, inside target in 99%), **31% cheaper** (55.6 vs 80.6 ms), escalates 18%. Real clock on 400 VOC images: router 61.2 ms one-at-a-time (−33%), 68.0 batched (−26%) vs always-m 91.8.
+- **The COCO-tuned photo router transfers unchanged:** *(see CORRECTION 2026-11-30: savings are vs always-m / tuned-on-clip best)* 0.695 vs always-m 0.709 (−0.014, bootstrap 95% −0.018 to −0.009, inside target in 99%), **31% cheaper** (55.6 vs 80.6 ms), escalates 18%. Real clock on 400 VOC images: router 61.2 ms one-at-a-time (−33%), 68.0 batched (−26%) vs always-m 91.8.
 - **Re-tuning on VOC didn't beat it:** tuned on half A, tested on half B: 0.694 @ 58.2 ms vs the COCO-tuned 0.693 @ 55.2 ms.
 - **But VOC is easy:** the s-to-m gap is only 0.020, so always-s (0.689) sits exactly on the target. Here the router mostly adds a safety margin (+0.006 over s), not savings over s. The router's value depends on how hard the data is.
 - **Pseudo-labels hold on VOC too:** ranking agreement 0.989.
@@ -172,7 +172,7 @@ python tune_video.py --clips runs/eval/video_simple.pkl runs/eval/video_cluttere
 ```bash
 python video.py --source videos/cluttered.mp4 --router
 ```
-**Result (2026-11-14, 3 clips, 1,574 frames, scored against x):** router agreement 0.715 vs always-s 0.677 and always-l 0.736 (closes ~2/3 of the s-to-l gap), mean 43.8 ms/frame, max lag 133 ms, l on 11% of frames. Tracking adds +0.011. Leave-one-clip-out: better than always-s on 2 clips (+0.025, +0.011), a tie on the third (-0.004). **Live** on cluttered.mp4: 42.6 ms/frame (23.5 FPS), l on 11%, max lag 151 ms. Caveats: only 3 clips; pseudo-label gaps are stretched ~2x; "always-m" scored below s against x here, a sign that clip-level pseudo scores are rough.
+**Result (2026-11-14, 3 clips, 1,574 frames, scored against x):** *(see CORRECTION 2026-11-30: savings are vs always-m / tuned-on-clip best)* router agreement 0.715 vs always-s 0.677 and always-l 0.736 (closes ~2/3 of the s-to-l gap), mean 43.8 ms/frame, max lag 133 ms, l on 11% of frames. Tracking adds +0.011. Leave-one-clip-out: better than always-s on 2 clips (+0.025, +0.011), a tie on the third (-0.004). **Live** on cluttered.mp4: 42.6 ms/frame (23.5 FPS), l on 11%, max lag 151 ms. Caveats: only 3 clips; pseudo-label gaps are stretched ~2x; "always-m" scored below s against x here, a sign that clip-level pseudo scores are rough.
 
 ### Scoring without labels (pseudo-labels)
 `--pseudo x:0.5` in `final_check.py` / `tune_router.py` treats x's confident boxes as the answers. `validate_pseudo.py` checks it on COCO: ranks 28 models/policies like real labels (Spearman 0.996), but gaps are ~2-2.5x larger. Rules: never escalate to the reference model (it agrees with itself; `tune_router.py` now excludes it), and use a tolerance of ~0.04-0.05 against x for a real 0.02.

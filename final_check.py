@@ -87,7 +87,19 @@ def main():
               f"escalated {esc}/{len(files)} ({esc / len(files):.0%})")
         print(f"  router - always-{ref}: {mp - base[ref]:+.4f}, bootstrap 95% range "
               f"[{np.percentile(diff, 2.5):+.4f}, {np.percentile(diff, 97.5):+.4f}], "
-              f"within target in {(diff >= -prof['max_map_drop']).mean():.0%} of resamples\n")
+              f"within target in {(diff >= -prof['max_map_drop']).mean():.0%} of resamples")
+        # The fair rival: pick first/reference model at RANDOM, mixed to cost the same as the router.
+        lo, hi = costs[rcfg["first"]], costs[ref]
+        q = (cost - lo) / (hi - lo)
+        if 0 <= q <= 1:
+            mix = lambda: np.where(rng.random(len(files)) < q, ref, rcfg["first"])
+            gap = mp - np.mean([map_of(mix(), all_idx) for _ in range(10)])
+            d = [map_of(picks, b) - map_of(mix(), b) for b in boots]
+            lo95, hi95 = np.percentile(d, 2.5), np.percentile(d, 97.5)
+            print(f"  router - random {rcfg['first']}/{ref} mix of the same cost: {gap:+.4f}, 95% range "
+                  f"[{lo95:+.4f}, {hi95:+.4f}] -> "
+                  f"{'better than random' if lo95 > 0 else 'worse than random' if hi95 < 0 else 'NOT distinguishable from random'}")
+        print()
 
 
 if __name__ == "__main__":

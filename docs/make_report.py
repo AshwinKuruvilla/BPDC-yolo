@@ -20,7 +20,7 @@ from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, Prefo
 
 PROJ = Path(__file__).resolve().parent.parent
 OUT = PROJ / "docs" / "yolo-router_report.pdf"
-DATE = "14 November 2026"
+DATE = "30 November 2026"
 
 ACCENT = colors.HexColor("#1F4E79")
 LIGHT = colors.HexColor("#EAF1F8")
@@ -111,15 +111,16 @@ story.append(PageBreak())
 
 # ================= Summary + contents =================
 story.append(Paragraph("Summary", H1))
-callout("<b>Headline result.</b> A router that runs YOLO26-s on every image and escalates to YOLO26-l only when s "
-        "looks uncertain is <b>18% cheaper than always running YOLO26-m, for 0.010 lower mAP50-95</b> "
+callout("<b>Result against always-m.</b> A router that runs YOLO26-s on every image and escalates to YOLO26-l only when s "
+        "looks uncertain is <b>18% cheaper than always running YOLO26-m (see the correction below), for 0.010 lower mAP50-95</b> "
         "(0.507 vs 0.517; bootstrap 95% range -0.017 to -0.005), measured once on 2,000 COCO images that played no "
         "part in any decision. Measured with a real clock and photos processed in batches, it is <b>22% faster</b> "
         "(69.8 vs 89.9 ms per image). An earlier, smaller test had suggested a tie with m; the larger holdout "
         "corrected that. <b>All costs are from an M1 Mac</b>; the target hardware (Raspberry Pi 5 + AI HAT+ 2) will "
         "have different cost ratios, so the router must be re-tuned there. <b>For video</b>, a router that runs s on "
         "every frame and l only when uncertain and affordable within a 15 FPS budget keeps real time (42.6 ms/frame "
-        "live) while closing about two-thirds of the s-to-l gap on three test clips.")
+        "live) on three test clips.")
+callout("<b>Correction (30 Nov 2026).</b> At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy. <b>Video:</b> 0.715 was the best of 228 settings on the same 3 clips; replaying it with other timings gave 0.677 to 0.700 (always-s 0.677), so the gain over always-s, and the +0.011 from tracking, may be noise.", CAUTION)
 story.append(Paragraph("Contents", H2))
 for line in ["1. Project goal, scope and decisions", "2. How YOLO works (background)", "3. Environment setup",
              "4. Early experiments: coco128, real photos, video", "5. Router design", "6. Router implementation",
@@ -323,7 +324,7 @@ table([["All 3 clips, against x", "Agreement", "Mean ms/frame", "Max lag", "Real
        ["<b>Video router</b> (l on 11% of frames)", "<b>0.715</b>", "<b>43.8</b>", "<b>133 ms</b>", "<b>yes</b>"],
        ["Router without tracking", "0.704", "43.8", "133 ms", "yes"],
        ["<b>Live run, cluttered.mp4, real clock</b>", "-", "<b>42.6</b>", "<b>151 ms</b>", "<b>yes</b>"]], [58, 24, 30, 26, 32])
-bullets(["The router closes about two-thirds of the s-to-l gap while staying real-time; tracking adds +0.011.",
+bullets(["At its best setting the router scored 0.715 while staying real-time, but replays with other timings gave 0.677-0.700 (see the correction on page 2).",
          "Leave-one-clip-out: better than always-s on two held-out clips (+0.025, +0.011), a tie on the third (-0.004).",
          "Caveats: only 3 clips; agreement with x stretches gaps about 2x, so real gains are likely about half; always-m "
          "scored below s against x on these clips, a sign that clip-level pseudo scores are rough."])
@@ -387,7 +388,7 @@ story.append(Paragraph("13. Plan and next steps", H1))
 table([["Step", "Status", "Work"],
        ["1. Foundation", "Done", "detect() interface, configs, honest timing, benchmark."],
        ["2. Evaluation harness", "Done", "COCO baselines, caching, disjoint tuning/test sets, oracle."],
-       ["3. Photo router v1", "Done", "s-first cascade; 18% cheaper than m for -0.010 mAP on an untouched holdout (Mac); batching avoids switching cost."],
+       ["3. Photo router v1", "Done", "s-first cascade; 18% cheaper than always-m for -0.010 mAP (Mac), but not clearly better than a random s/m mix of equal cost."],
        ["4. Video router", "Done", "s every frame, l within the 15 FPS credit, tracking; 42.6 ms/frame live. Background-thread variant depends on the Hailo."],
        ["5. Output clean-up", "Tested", "Cross-class NMS available as an option; per-class thresholds rejected."],
        ["6. Router v2", "Tried", "Learned linear score lost to v1 (73 vs 66 ms at the same target); v1 kept."],

@@ -3,3 +3,7 @@
 ultralytics==8.4.189
 opencv-python-headless
 pyyaml
+# Only for the web demo (ROUTER_CONFIG=pi python app.py):
+# gradio==6.32.0
+# imageio-ffmpeg==0.8.1
+# matplotlib

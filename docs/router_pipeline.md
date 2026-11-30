@@ -1,6 +1,14 @@
 # yolo-router: pipeline, parameters and checks
 
-*State as of 2026-11-14. Every number below comes from `configs/mac.yaml`, the code in `yolo_router/`, or a measured run. All costs are **M1 Mac** costs; the Raspberry Pi 5 + AI HAT+ 2 will differ and must be re-measured.*
+*State as of 2026-11-30. Every number below comes from `configs/mac.yaml`, the code in `yolo_router/`, or a measured run. All costs are **M1 Mac** costs; the Raspberry Pi 5 + AI HAT+ 2 will differ and must be re-measured.*
+
+---
+
+## Important: how to read the savings (added 2026-11-30)
+
+- **Photos.** At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy.
+- **Video.** 0.715 was the best of 228 settings on the same 3 clips; replaying it with other timings gave 0.677 to 0.700 (always-s 0.677), so the gain over always-s, and the +0.011 from tracking, may be noise.
+- **Pi target.** 30 FPS. Nothing has been run on the Pi yet.
 
 ---
 
@@ -294,8 +302,8 @@ Sets differ in difficulty (the 500-image test set is easier), so comparisons are
 | Difference | **−0.010** (bootstrap 95%: −0.017 to −0.005; inside the 0.02 target in 100% of resamples) |
 | Target | 0.497 ✓ |
 | Images escalated to l | 567 / 2,000 (28%) |
-| Simulated cost | **66.3 ms vs 80.6 ms → 18% cheaper** |
-| Real clock, 400 images, batched | **69.8 ms vs 89.9 ms → 22% faster** |
+| Simulated cost | **66.3 ms vs 80.6 ms → 18% cheaper than always-m** (not clearly better than a random s/m mix of the same cost) |
+| Real clock, 400 images, batched | **69.8 ms vs 89.9 ms → 22% faster than always-m** |
 | Real clock, 400 images, one at a time | 76.5 ms → 15% (varies between runs) |
 
 ### How the result was reached
@@ -355,6 +363,8 @@ Cross-class NMS parameters: overlap threshold 0.7 or 0.5, keeps the most confide
 | 19 | `yolo val` padding modes vs our harness (coco128, n) | rect 0.487, square 0.477, ours 0.471 → padding difference |
 | 20 | Video router: simulation vs live (cluttered.mp4) | Mean 43.8 vs 42.6 ms/frame; l on 11% vs 11%; max lag 133 vs 151 ms |
 | 21 | Video router leave-one-clip-out | Beats always-s on 2 of 3 held-out clips (+0.025, +0.011), ties on the third (−0.004) |
+| 22 | Router vs random s/m mix of equal cost | COCO +0.005 [−0.002, +0.012], VOC −0.001 [−0.008, +0.003]: not distinguishable |
+| 23 | Hailo backend against a fake one-connection chip | 8/8 tests pass; not yet run on hardware |
 
 ---
 
@@ -391,7 +401,7 @@ flowchart TD
 |---|---|---|---|---|
 | Always s | 0.677 | 33.9 | 0 ms | yes |
 | Always l | 0.736 | 91.9 | 23 s | no |
-| **Video router** | **0.715** | **43.8** | **133 ms** | **yes** (l on 11% of frames) |
+| **Video router** (best of 228 settings; 0.677–0.700 in replays with other timings) | **0.715** | **43.8** | **133 ms** | **yes** (l on 11% of frames) |
 | Router without tracking (`carry 0`) | 0.704 | 43.8 | 133 ms | yes |
 | **Live, cluttered.mp4, real clock** | — | **42.6** | **151 ms** | **yes** (l on 11%) |
 

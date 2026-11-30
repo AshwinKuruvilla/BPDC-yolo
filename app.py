@@ -284,12 +284,17 @@ Both stay within the 0.02 accuracy goal (statistically checked by re-sampling th
 clock: 22% faster on COCO and 33% faster on VOC. On VOC, which is easier, s alone almost meets the goal too,
 so there the router mainly adds a safety margin.
 
+**How to read this:** the savings are against always running m. At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy.
+
 ## Video router (3 clips, 1,574 frames, scored against x)
 | | Agreement with x | Time per frame | Keeps up at 15 FPS? |
 |---|---|---|---|
 | Always s | 0.677 | 34 ms | yes |
 | Always l | 0.736 | 92 ms | no (falls 23 s behind) |
 | **Video router** | **0.715** | **44 ms** | **yes** (at most 0.15 s behind) |
+
+0.715 is the best of 228 settings tried on these clips; replays with other timings gave 0.677 to 0.700, so the
+gain over always-s may be noise.
 
 ## What didn't help
 - A **learned** uncertainty score (a small model trained on 20 signals) was slower than the simple score at
