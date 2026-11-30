@@ -90,7 +90,12 @@ python evaluate_models.py --dataset coco128 --n-images 0
 ```
 COCO val2017 lives in `~/datasets/coco/` (`val2017/` images and `annotations/instances_val2017.json`). On coco128 the harness gives n 0.471 / m 0.609 mAP50-95 vs `yolo val`'s 0.485 / 0.617: consistently slightly lower (single-image vs batched preprocessing), fine for comparisons.
 
-### Photo router v1 (step 3) and the optimisation pass
+### Photo router signal: rare_unsure (current, 2026-11-30)
+Photo score `rare_unsure` (2026-11-30): sum over s's boxes (conf >= 0.1) of class weight x c x (1 - c), where the class weight is 1/(how often the class appears in the 3,000 COCO tuning images). Escalate to l at >= 0.7397. COCO holdout: 0.5061 mAP at 59.2 ms, against a random s/m mix of the same cost +0.012 (95% +0.004 to +0.018), and against the old mid_low score at the same cost +0.006 (+0.002 to +0.011). Real clock, 300 holdout photos: 64.5 ms vs 78.4 ms for a random mix of about equal accuracy. Pascal VOC: no clear difference from random (-0.0004, -0.004 to +0.004).
+
+Tried and dropped: fusing s and l boxes (0.5402 vs l alone 0.5403), trees and ridge on box features, s's internal features (2,304 numbers), all no better than rare_unsure. The ceiling (true benefit known) is about +0.037 over random, so most headroom remains. Caveats: the weights suit mAP, which counts all 80 classes equally, and are COCO-specific; another application needs its own weights. The holdout has been looked at several times (never to choose this signal). The video router still uses mid_low. Experiments: `experiments/signal_*.py`.
+
+### Photo router v1 (step 3) and the optimisation pass (older score: mid_low)
 `yolo_router/router.py`: run `first` (s), compute an uncertainty score from its detections, and escalate to a bigger model by threshold. `route(image)` handles one image (and video); `route_batch(images)` makes the same decisions but groups the work to avoid switching models (photos only). All settings are in the config's `router:` section.
 
 **Data splits (COCO val2017, all 5,000 images, no overlaps):** tuning `coco_500_seed0` (500), test `coco_500_seed1_test` (500), final `coco_2000_seed2_final` (2,000), holdout `coco_2000_seed3_holdout` (2,000, untouched until the last check).
@@ -123,7 +128,7 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 
 `yolo_router/hailo_backend.py` runs s and l on one shared chip connection (Ultralytics' own backend opens one per model). Confidence bands are in `router.bands`. `video.py --source picam` or a USB camera number reads a camera.
 
-**CORRECTION (2026-11-30):** At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy. Video: 0.715 was the best of 228 settings on the same 3 clips; replaying it with other timings gave 0.677 to 0.700 (always-s 0.677), so the gain over always-s, and the +0.011 from tracking, may be noise. `final_check.py` now reports the random-mix comparison.
+**CORRECTION (2026-11-30), about the OLD mid_low score:** At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy. Video: 0.715 was the best of 228 settings on the same 3 clips; replaying it with other timings gave 0.677 to 0.700 (always-s 0.677), so the gain over always-s, and the +0.011 from tracking, may be noise. `final_check.py` now reports the random-mix comparison.
 
 ### Demo app (local web page): `app.py`
 A Gradio web app with four tabs: **How it works** (plain-language pipeline explanation with flowcharts, for the professor), **Photo** (upload or pick an example; router or any single model; shows what s saw, the uncertainty score and the decision, the final boxes and a table), **Video** (router or single model on a clip, up to 15 s; annotated video, % frames where l ran, ms/frame, lag, a time-per-frame chart), **Results** (scorecards and plots). Runs locally only; not on the internet.

@@ -27,6 +27,8 @@ SCORES = {
     # many small objects predicts that nano will miss things
     "small": lambda f: f["n_small"],
     # a mix of all the warning signs, including the same spot getting two different labels
+    # uncertainty of every box, weighted by how rare its class is (needs router.class_weights in the config)
+    "rare_unsure": lambda f: f["rare_unsure"],
     "combined": lambda f: f["n_mid"] + 0.5 * f["n_low"] + 0.5 * f["n_small"] + 2 * f["n_cross"],
 }
 
@@ -38,6 +40,22 @@ BANDS = {"sure": 0.5, "mid": 0.25, "low": 0.1}
 
 def bands(cfg):
     return {**BANDS, **cfg.get("bands", {})}
+
+
+_WEIGHTS = {}
+
+
+def class_weights(cfg):
+    """Per-class importance from the JSON named in router.class_weights, or None."""
+    name = cfg.get("class_weights")
+    if not name:
+        return None
+    if name not in _WEIGHTS:
+        import json
+
+        from .config import CONFIG_DIR
+        _WEIGHTS[name] = np.array(json.loads((CONFIG_DIR / name).read_text())["weights"])
+    return _WEIGHTS[name]
 
 
 def features(dets, cfg):
@@ -56,6 +74,11 @@ def features(dets, cfg):
     out = {"n_sure": int(sure.sum()), "n_mid": int(mid.sum()), "n_low": int(low.sum()),
            "n_small": n_small, "n_cross": n_cross,
            "max_conf": float(c.max()) if len(c) else 0.0}
+    # c*(1-c) is largest at confidence 0.5 and near 0 when sure either way; weighted by class rarity.
+    w = class_weights(cfg)
+    k = c >= b["low"]
+    cc = c[k].astype(float)
+    out["rare_unsure"] = float((w[dets.cls[k]] * cc * (1 - cc)).sum()) if w is not None else 0.0
     # Extra descriptors for the learned score (router v2); still cheap numpy.
     c10 = c[c >= 0.1]
     for lo in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):      # confidence histogram
@@ -83,6 +106,8 @@ def learned_score(feats, path):
 
 
 def score(feats, cfg):
+    if cfg["score"] == "rare_unsure" and not cfg.get("class_weights"):
+        raise ValueError("score rare_unsure needs router.class_weights in the config")
     if cfg["score"] == "learned":
         return learned_score(feats, cfg["learned_path"])
     return SCORES[cfg["score"]](feats)

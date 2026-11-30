@@ -17,10 +17,11 @@ costs_ms: {}    # fill in from benchmark.py --config pi; never copy the Mac's va
 
 router:
   first: s
-  score: mid_low
+  score: rare_unsure    # uncertainty weighted by class rarity (see README)
+  class_weights: class_weights_coco.json
   bands: {sure: 0.5, mid: 0.25, low: 0.1}   # Mac values; compiling shifts confidences
   levels:
-    - {threshold: 5.5, model: l}
+    - {threshold: 0.7397, model: l}
   shrink_once: true    # to be measured
   small_area: 0.003
   cross_iou: 0.6

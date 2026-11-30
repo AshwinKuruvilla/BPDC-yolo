@@ -14,8 +14,8 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-MAP = {"s": 0.4715, "m": 0.5174, "l": 0.535, "router": 0.5070}   # Mac, COCO holdout
-MIX_M = 0.78                                                        # random s/m mix with the router's accuracy
+MAP = {"s": 0.4715, "m": 0.5174, "l": 0.535, "router": 0.5061}   # Mac, COCO holdout
+MIX_M = 0.75                                                        # random s/m mix with the router's accuracy
 
 
 def main():

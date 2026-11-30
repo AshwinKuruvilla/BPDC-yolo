@@ -91,12 +91,15 @@ def run_photo(image, mode, conf):
     ms = (time.perf_counter() - t0) * 1000
     esc = final.extra["escalated_to"]
     first_img = _annotate(bgr, first.above(conf))
-    verdict = (f"**Escalated to {NAMES[esc]}** because the score {sc:.1f} is at least the threshold {THRESH}."
-               if esc else f"**Kept the fast model's answer** because the score {sc:.1f} is below the threshold {THRESH}.")
+    verdict = (f"**Escalated to {NAMES[esc]}** because the score {sc:.2f} is at least the threshold {THRESH}."
+               if esc else f"**Kept the fast model's answer** because the score {sc:.2f} is below the threshold {THRESH}.")
     md = (f"### Router decision\n"
           f"1. **YOLO26-s** looked first. Its boxes: {f['n_sure']} sure (confidence 0.5 or more), "
           f"**{f['n_mid']} middling** (0.25 to 0.5), **{f['n_low']} faint** (0.1 to 0.25).\n"
-          f"2. **Uncertainty score** = middling + half of faint = {f['n_mid']} + 0.5 x {f['n_low']} = **{sc:.1f}**.\n"
+          + (f"2. **Uncertainty score** = the uncertainty of every box, counting rare classes more = **{sc:.2f}**.\n"
+             if RC["score"] == "rare_unsure" else
+             f"2. **Uncertainty score** = middling + half of faint = {f['n_mid']} + 0.5 x {f['n_low']} = **{sc:.1f}**.\n") +
+          f"" 
           f"3. {verdict}\n\n"
           f"Result: **{len(final)} objects** ({final.summary()}) in **{ms:.0f} ms** on this computer"
           + (f" (about **{COSTS[RC['first']] + (COSTS[esc] if esc else 0):.0f} ms** on the Mac)" if EMULATE else "")
@@ -221,13 +224,14 @@ HOW_PHOTO = f"""
 ## Photos: "look first, then decide"
 
 1. **YOLO26-s looks first** (about 37 ms). It's fast and fairly accurate.
-2. **The router counts s's warning signs.** Each of s's boxes has a confidence. Boxes between 0.25 and 0.5 are
-   **middling** (s saw something but isn't sure), and boxes between 0.1 and 0.25 are **faint**.
-3. **Uncertainty score = middling + half of faint.** This is cheap arithmetic, small enough for a Raspberry Pi.
+2. **The router looks at how unsure s is about each box.** A box at confidence 0.5 is the most unsure; one near 0 or
+   1 is settled.
+3. **Uncertainty score = the sum over all boxes, counting rare classes more.** One unsure toaster matters more to
+   the accuracy score than one unsure person in a crowd. It's cheap arithmetic, small enough for a Raspberry Pi.
 4. **If the score is {THRESH} or more, the image goes to YOLO26-l** (about 104 ms more), and l's answer replaces
    s's. Otherwise s's answer is used.
 
-About 72% of photos stop at s, and about 28% go on to l. Try it in the **Photo** tab: it shows what s saw,
+About 78% of photos stop at s, and about 22% go on to l. Try it in the **Photo** tab: it shows what s saw,
 the score, and the final answer.
 """
 
@@ -274,17 +278,15 @@ from the Mac's.
 RESULTS = """
 # Results so far (measured on an M1 Mac)
 
-## Photo router, on photos it had never seen
-| Test set | Router accuracy | Always-m accuracy | Router time | Always-m time | Saving |
+## Photo router, on photos it was not tuned on
+| Test set | Router accuracy | Router time | Always-s | Always-m (81 ms) | Versus a random s/m mix of the same cost |
 |---|---|---|---|---|---|
-| COCO held-back (2,000 photos) | 0.507 | 0.517 | 66 ms | 81 ms | **18%** |
-| Pascal VOC 2007 (4,952 photos, different source) | 0.695 | 0.709 | 56 ms | 81 ms | **31%** |
+| COCO held-back (2,000 photos) | 0.506 | 59 ms | 0.472 | 0.517 | **+0.012 (95% range +0.004 to +0.018)** |
+| Pascal VOC 2007 (4,952 photos) | 0.693 | 48 ms | 0.689 | 0.709 | no clear difference |
 
-Both stay within the 0.02 accuracy goal (statistically checked by re-sampling the photos). Measured with a real
-clock: 22% faster on COCO and 33% faster on VOC. On VOC, which is easier, s alone almost meets the goal too,
-so there the router mainly adds a safety margin.
-
-**How to read this:** the savings are against always running m. At equal cost, a random mix of s and m does about as well: the router is +0.005 mAP on the COCO holdout (95% range -0.002 to +0.012) and -0.001 on VOC (-0.008 to +0.003), so neither difference is statistically clear. The 18% (COCO) and 31% (VOC) savings are only against always running m, and come mostly from accepting slightly lower accuracy.
+The fair rival is choosing s or m at random. On COCO the router clearly beats it; on VOC, where classes are few and
+objects are easy, it doesn't. An earlier version of the router (counting unsure boxes) did not clearly beat random on
+either.
 
 ## Video router (3 clips, 1,574 frames, scored against x)
 | | Agreement with x | Time per frame | Keeps up at 15 FPS? |
