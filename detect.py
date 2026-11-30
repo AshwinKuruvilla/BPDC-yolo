@@ -10,9 +10,12 @@ Usage (with the venv active):
 
 import argparse
 import subprocess
+import sys
 from pathlib import Path
 
 from ultralytics import YOLO
+
+from yolo_router.backends import best_device
 
 
 def main():
@@ -28,7 +31,7 @@ def main():
     model = YOLO(short.get(args.model, args.model))
 
     # save=True draws the boxes + confidences onto copies of the images in runs/detect/predict-N.
-    results = model.predict(args.source, device="mps", conf=args.conf, save=True, verbose=False)
+    results = model.predict(args.source, device=best_device(), conf=args.conf, save=True, verbose=False)
 
     print(f"\nModel: {args.model}   source: {args.source}   conf >= {args.conf}")
     for r in results:
@@ -46,7 +49,7 @@ def main():
     save_dir = Path(results[0].save_dir)
     print(f"\nAnnotated images saved to: {save_dir}")
 
-    if not args.no_open:
+    if not args.no_open and sys.platform == "darwin":
         images = sorted(p for p in save_dir.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"})
         # Opens them all in one Preview window; use the arrow keys to flip through.
         subprocess.run(["open", "-a", "Preview", *map(str, images)])

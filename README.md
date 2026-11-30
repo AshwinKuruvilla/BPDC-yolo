@@ -115,6 +115,16 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 - An n-first router overfits (passed tuning, failed test). s-first wins on the Mac because s costs only ~11 ms more than n. Re-check on the Pi.
 - The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All costs are Mac costs.
 
+### Moving to the Raspberry Pi 5 + AI HAT+ 2 (prepared 2026-11-30, NOT yet run on hardware)
+1. **Mac:** `python -m unittest tests.test_pi_ready` (fake chip), `python deploy/build_pi_kit.py`, `python deploy/fetch_calibration.py` (both write to `runs/pi_kit/`, gitignored: copy it by scp/USB).
+2. **Lab PC (x86 Linux, Hailo DFC v5.x):** `bash deploy/lab_export.sh runs/pi_kit/calib s l m n`, then scp `models/` to the Pi.
+3. **Pi:** install `hailo-h10-all` (see the header of `deploy/pi_setup.sh`), `bash deploy/pi_setup.sh`, then `python deploy/preflight.py`, then `python deploy/worth_it.py`.
+4. Re-measure costs and accuracy and re-tune before trusting any threshold. Pi target is **30 FPS** (`configs/pi.yaml`); the Mac stays at 15.
+
+`yolo_router/hailo_backend.py` runs s and l on one shared chip connection (Ultralytics' own backend opens one per model). Confidence bands are in `router.bands`. `video.py --source picam` or a USB camera number reads a camera.
+
+**CORRECTION (2026-11-30):** the 18% (COCO) and 31% (VOC) savings are against always-m. Against a RANDOM s/m mix of the same accuracy the router is only ~7% cheaper on the COCO holdout and ~2% dearer on VOC. The 0.715 video score was the best of 228 settings on 3 clips; replays with other timings gave 0.677-0.700. The report, Word doc, demo text and other sections here still show the old framing.
+
 ### Demo app (local web page): `app.py`
 A Gradio web app with four tabs: **How it works** (plain-language pipeline explanation with flowcharts, for the professor), **Photo** (upload or pick an example; router or any single model; shows what s saw, the uncertainty score and the decision, the final boxes and a table), **Video** (router or single model on a clip, up to 15 s; annotated video, % frames where l ran, ms/frame, lag, a time-per-frame chart), **Results** (scorecards and plots). Runs locally only; not on the internet.
 ```bash

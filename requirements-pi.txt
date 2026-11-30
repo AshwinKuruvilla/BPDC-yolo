@@ -1,0 +1,5 @@
+# Raspberry Pi only (requirements.txt is the Mac's). Deliberately loose: numpy must stay compatible with the
+# system hailo_platform, so it is not pinned. Freeze exact versions once it works on the Pi.
+ultralytics==8.4.189
+opencv-python-headless
+pyyaml

@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from .router import features, score as uncertainty
+from .router import bands, features, score as uncertainty
 from .tracking import IoUTracker
 
 
@@ -27,7 +27,9 @@ class VideoRouter:
         self.cfg, self.v, self.detector = cfg, v, detector
         self.fast, self.big = v["fast"], v["big"]
         self.budget_ms = 1000.0 / cfg["profiles"]["video"]["target_fps"]
-        self.costs = cfg["costs_ms"]
+        self.costs = cfg.get("costs_ms") or {}
+        # Expected cost of the big model: from the config, else measured once in warmup().
+        self.big_cost = self.v.get("big_cost_estimate", self.costs.get(self.big))
         self.out_conf = cfg.get("conf", 0.25)
         self.track_conf = v.get("track_conf", 0.25)
         self.score_cfg = {**cfg["router"], "score": v.get("score", "mid_low")}
@@ -48,19 +50,23 @@ class VideoRouter:
     def warmup(self):
         for m in (self.fast, self.big):
             self.detector.warmup(m)
+        if self.big_cost is None:
+            blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+            self.big_cost = float(np.median([self.detector.detect(blank, self.big).ms for _ in range(5)]))
 
     def step(self, image, out_conf=None):
         out_conf = self.out_conf if out_conf is None else out_conf
         start = time.perf_counter()
         f = self.frame
-        fast = self.detector.detect(image, self.fast, conf=min(0.1, out_conf))
+        fast = self.detector.detect(image, self.fast, conf=min(bands(self.score_cfg)["low"], out_conf))
         spent = self._cost(fast)
         self.credit += self.budget_ms - spent
         s = uncertainty(features(fast, self.score_cfg), self.score_cfg)
         due = (f - self.last_big) >= self.v.get("refresh_frames", 10**9)
         want = s >= self.v.get("trigger", float("inf")) or due
-        big_cost = self.costs[self.big] if self.v.get("time_source", "measured") != "measured" else \
-            self.v.get("big_cost_estimate", self.costs[self.big])
+        big_cost = self.costs[self.big] if self.v.get("time_source", "measured") != "measured" else self.big_cost
+        if big_cost is None:
+            raise RuntimeError("No cost known for the big model: call warmup() first or fill costs_ms")
         ran_big = False
         if want and self.credit >= big_cost:
             dets = self.detector.detect(image, self.big, conf=out_conf)

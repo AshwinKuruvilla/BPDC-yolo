@@ -31,11 +31,21 @@ SCORES = {
 }
 
 
+# Confidence bands used by the uncertainty score. Overridable in the config's router.bands, because
+# compiling for the Hailo chip shifts confidences.
+BANDS = {"sure": 0.5, "mid": 0.25, "low": 0.1}
+
+
+def bands(cfg):
+    return {**BANDS, **cfg.get("bands", {})}
+
+
 def features(dets, cfg):
     """Warning signs from the first model's detections. Cheap numpy only: this runs on the Pi's CPU."""
     c = dets.conf
-    sure, mid, low = c >= 0.5, (c >= 0.25) & (c < 0.5), (c >= 0.1) & (c < 0.25)
-    kept = c >= 0.25
+    b = bands(cfg)
+    sure, mid, low = c >= b["sure"], (c >= b["mid"]) & (c < b["sure"]), (c >= b["low"]) & (c < b["mid"])
+    kept = c >= b["mid"]
     h, w = dets.image_shape
     area = (dets.xyxy[:, 2] - dets.xyxy[:, 0]) * (dets.xyxy[:, 3] - dets.xyxy[:, 1]) / (h * w)
     n_small = int(((area < cfg.get("small_area", 0.003)) & kept).sum())   # ~32x32 px in a 640x480 image
@@ -94,6 +104,10 @@ class Router:
         self.detector = detector
         self.log = []   # one entry per image: score, decision, time; for tuning and a learned router later
 
+    def _first_conf(self, conf):
+        low = bands(self.rcfg)["low"]
+        return low if conf is None else min(low, conf)
+
     def warmup(self):
         """Load and run every model the router might use, so loading time never lands on a real image."""
         for model in [self.rcfg["first"]] + [lvl["model"] for lvl in self.rcfg["levels"]]:
@@ -106,7 +120,7 @@ class Router:
         if self.rcfg.get("shrink_once", False):
             # Resize to YOLO's working size once, so an escalated image isn't resized again by the second model.
             image, factor = shrink(image, self.detector.cfg.get("imgsz", 640))
-        dets = self.detector.detect(image, first, conf=min(0.1, conf) if conf is not None else 0.1)
+        dets = self.detector.detect(image, first, conf=self._first_conf(conf))
         feats = features(dets, self.rcfg)
         s = score(feats, self.rcfg)
         model = choose_model(s, self.rcfg)
@@ -134,7 +148,7 @@ class Router:
         first, rc = self.rcfg["first"], self.rcfg
         results, plans = [], []
         for img in images:                                   # pass 1: first model on everything
-            dets = self.detector.detect(img, first, conf=min(0.1, conf) if conf is not None else 0.1)
+            dets = self.detector.detect(img, first, conf=self._first_conf(conf))
             feats = features(dets, rc)
             s = score(feats, rc)
             results.append(dets)

@@ -19,6 +19,7 @@ from pathlib import Path
 import cv2
 
 from yolo_router import load_config, make_detector
+from yolo_router.sources import open_source
 from yolo_router.video_router import VideoRouter
 
 
@@ -44,10 +45,11 @@ def draw(frame, dets):
 def main():
     parser = argparse.ArgumentParser(description="Time a YOLO26 model on a video.")
     parser.add_argument("--model", default="yolo26n.pt", help="e.g. yolo26n.pt or just n (also s, m, l, x)")
-    parser.add_argument("--source", required=True, help="path to a video file")
+    parser.add_argument("--source", required=True, help="video file, or a USB camera number (0), or picam for the Pi camera")
     parser.add_argument("--conf", type=float, default=0.25, help="minimum confidence to keep a box (0-1)")
     parser.add_argument("--config", default="mac", help="config in configs/ (mac, pi)")
     parser.add_argument("--no-save", action="store_true", help="don't write the annotated video")
+    parser.add_argument("--max-frames", type=int, default=0, help="stop after N frames (0 = until the video ends)")
     parser.add_argument("--router", action="store_true", help="use the video router instead of one model")
     args = parser.parse_args()
 
@@ -62,18 +64,24 @@ def main():
         model = short_name(args.model, cfg)
         detector.warmup(model)  # load the model before the clock starts
 
-    cap = cv2.VideoCapture(args.source)
-    if not cap.isOpened():
-        raise SystemExit(f"Could not open {args.source}")
+    target = cfg["profiles"]["video"]["target_fps"]
+    budget = 1000 / target
+    try:
+        cap = open_source(args.source, target)
+    except (OSError, ImportError) as e:
+        raise SystemExit(str(e))
+    live = args.source == "picam" or args.source.isdigit()
+    if live and not args.max_frames:
+        args.max_frames = int(target * 20)   # a camera never ends: default to about 20 seconds
     fps_in = cap.get(cv2.CAP_PROP_FPS) or 30
     out_path, writer = None, None
     if not args.no_save:
-        out_path = Path("runs/video") / f"{Path(args.source).stem}_{model}.mp4"
+        out_path = Path("runs/video") / f"{'camera' if args.source.isdigit() else Path(args.source).stem}_{model}.mp4"
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
     det_ms, frame_ms, counts = [], [], []
     i = 0
-    while True:
+    while not args.max_frames or i < args.max_frames:
         start = time.perf_counter()
         ok, frame = cap.read()
         if not ok:
@@ -116,12 +124,12 @@ def main():
     print(f"Avg whole-loop time:      {statistics.mean(frame_ms):.1f} ms/frame "
           f"(~{1000 / statistics.mean(frame_ms):.1f} FPS incl. reading/drawing/saving)")
     print(f"Avg detections per frame: {sum(counts) / len(counts):.1f}")
-    print(f"Real-time at 15 FPS?      {'yes' if avg <= 1000 / 15 else 'no'} (budget 66.7 ms, on average)")
+    print(f"Real-time at {target} FPS?      {'yes' if avg <= budget else 'no'} (budget {budget:.1f} ms, on average)")
     if router:
         log = router.log[1:]
         lag, real_lag = 0.0, []
         for ms in det_ms:                                  # lag behind the stream, from real step times
-            lag = max(0.0, lag + ms - 1000 / 15)
+            lag = max(0.0, lag + ms - budget)
             real_lag.append(lag)
         print(f"Big-model frames:         {sum(e['big'] for e in log)} of {len(log)} "
               f"({sum(e['big'] for e in log) / len(log):.0%})")

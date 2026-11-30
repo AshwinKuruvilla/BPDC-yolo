@@ -1,38 +1,38 @@
-# Settings for the Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H). Placeholder until the hardware is set up.
+# Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H). Thresholds are the Mac's values: RE-TUNE on the Pi.
 backend: hailo
 
-# Compiled on the lab's x86 Linux PC (Hailo DFC v5.x), copied to the Pi with scp.
-# Each .hef is compiled for one fixed input size.
+# Whole export folders (the .hef and its metadata.yaml), made by deploy/lab_export.sh on the lab PC.
 models:
-  n: models/yolo26n.hef
-  s: models/yolo26s.hef
-  m: models/yolo26m.hef
-  l: models/yolo26l.hef   # unverified: may not compile / fit well on the Hailo-10H
-  x: models/yolo26x.hef   # unverified
+  n: models/yolo26n_hailo_model
+  s: models/yolo26s_hailo_model
+  m: models/yolo26m_hailo_model
+  l: models/yolo26l_hailo_model   # no published Hailo-10H result: may not compile or run well
+  x: models/yolo26x_hailo_model   # same
 
-imgsz: 640
-conf: 0.20   # Ultralytics suggests ~0.05 lower than usual for quantised YOLO26 on Hailo; tune on the Pi
+imgsz: 640      # fixed when a model is compiled
+conf: 0.20      # Ultralytics suggests ~0.05 lower for YOLO26 on Hailo; tune on the Pi
 iou: 0.7
 
-costs_ms: {}  # measure on the Pi with benchmark.py
+costs_ms: {}    # fill in from benchmark.py --config pi; never copy the Mac's values
 
 router:
-  first: s          # re-tune on the Pi: Hailo cost ratios may favour n instead
+  first: s
   score: mid_low
+  bands: {sure: 0.5, mid: 0.25, low: 0.1}   # Mac values; compiling shifts confidences
   levels:
-    - {threshold: 5.65, model: l}   # Mac-tuned placeholder; re-tune with Pi costs and quantised .hef outputs
-  shrink_once: true  # likely worth it on the Pi's weaker CPU; confirm with timing there
+    - {threshold: 5.5, model: l}
+  shrink_once: true    # to be measured
   small_area: 0.003
   cross_iou: 0.6
 
-video_router:          # Mac-tuned placeholders: re-tune with tune_video.py on the Pi
+video_router:
   fast: s
   big: l
   score: mid_low
-  trigger: 6
-  refresh_frames: 20
-  carry_frames: 30
-  track_conf: 0.2
+  trigger: 8
+  refresh_frames: 10
+  carry_frames: 10
+  track_conf: 0.20
   match_iou: 0.3
   max_missing: 10
   time_source: measured
@@ -42,4 +42,4 @@ profiles:
     reference_model: m
     max_map_drop: 0.02
   video:
-    target_fps: 15
+    target_fps: 30     # 33.3 ms per frame

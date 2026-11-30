@@ -3,7 +3,7 @@ Detections back, so moving from the Mac to the Raspberry Pi means swapping the b
 rewriting the router.
 
     Mac:  UltralyticsBackend  - runs .pt files with PyTorch on the M1 GPU (device="mps")
-    Pi:   HailoBackend        - will run compiled .hef files on the Hailo-10H (not written yet)
+    Pi:   HailoBackend        - runs *_hailo_model folders on the Hailo-10H (untested on hardware)
 """
 
 import time
@@ -25,6 +25,12 @@ def shrink(image, imgsz):
         return image, 1.0
     small = cv2.resize(image, (round(w * r), round(h * r)), interpolation=cv2.INTER_LINEAR)
     return small, w / small.shape[1]
+
+
+def best_device():
+    """"mps" on an Apple GPU, otherwise "cpu" (the Pi)."""
+    import torch
+    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 class Detector(ABC):
@@ -92,18 +98,26 @@ class UltralyticsBackend(Detector):
         self.detect(np.zeros((640, 640, 3), dtype=np.uint8), model)
 
 
-class HailoBackend(Detector):
-    """Placeholder for the Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H).
+class HailoBackend(UltralyticsBackend):
+    """Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H). Loads *_hailo_model folders made on the lab's x86 Linux PC
+    and runs them on one shared chip connection (see hailo_backend.py). Not yet run on real hardware."""
 
-    Will load compiled .hef files (one per model size, compiled on the lab's x86 Linux PC with
-    Hailo DFC v5.x) and run them on the NPU, returning the same Detections format.
-    """
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        self.device = "cpu"                       # Ultralytics' pre/post-processing; the model runs on the chip
+        from .hailo_backend import install
+        install()
 
-    def detect(self, image, model, conf=None):
-        raise NotImplementedError("HailoBackend is written once the Pi + AI HAT+ 2 are available.")
+    def _model(self, name):
+        if name not in self._loaded:
+            from pathlib import Path
 
-    def warmup(self, model):
-        raise NotImplementedError("HailoBackend is written once the Pi + AI HAT+ 2 are available.")
+            from ultralytics import YOLO
+            path = Path(self.model_files[name]).expanduser()
+            if not path.is_dir() or not path.name.endswith("_hailo_model"):
+                raise FileNotFoundError(f"Model {name!r}: expected a *_hailo_model folder at {path}")
+            self._loaded[name] = YOLO(str(path), task="detect")
+        return self._loaded[name]
 
 
 class CachedBackend(Detector):

@@ -121,7 +121,7 @@ def _timeline(ms, big, budget):
     colors = ["#c0504d" if b else "#4f81bd" for b in big]
     ax.bar(x, ms, color=colors, width=1.0)
     ax.axhline(budget, color="#333", ls="--", lw=1)
-    ax.text(len(ms) * 0.99, budget, f" 15 FPS budget ({budget:.0f} ms)", ha="right", va="bottom", fontsize=8)
+    ax.text(len(ms) * 0.99, budget, f" {1000 / budget:.0f} FPS budget ({budget:.0f} ms)", ha="right", va="bottom", fontsize=8)
     ax.set_xlabel("frame"); ax.set_ylabel("ms"); ax.set_xlim(-1, len(ms))
     ax.set_title("Time per frame (red = big model ran on this frame)", fontsize=10)
     fig.tight_layout()
@@ -190,7 +190,7 @@ def run_video(path, mode, seconds, progress=gr.Progress()):
           + (f"- This free CPU server actually took **{statistics.mean(real[1:]):.0f} ms** per frame (no GPU)\n" if EMULATE else "")
           + (f"- Big model (l) ran on **{sum(big)} frames ({sum(big) / len(big):.0%})**; the other frames used s plus tracking\n" if vr else "")
           + f"- Furthest behind the live stream: **{max_lag:.0f} ms**\n"
-          f"- Keeps up with **15 FPS** real time: **{'yes' if keeps_up else 'no'}**\n"
+          f"- Keeps up with **{1000 / budget:.0f} FPS** real time: **{'yes' if keeps_up else 'no'}**\n"
           f"- Average objects per frame: {sum(counts) / len(counts):.1f}")
     return str(out), md, _timeline(ms, big, budget)
 
