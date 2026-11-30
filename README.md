@@ -95,6 +95,9 @@ Photo score `rare_unsure` (2026-11-30): sum over s's boxes (conf >= 0.1) of clas
 
 Tried and dropped: fusing s and l boxes (0.5402 vs l alone 0.5403), trees and ridge on box features, s's internal features (2,304 numbers), all no better than rare_unsure. The ceiling (true benefit known) is about +0.037 over random, so most headroom remains. Caveats: the weights suit mAP, which counts all 80 classes equally, and are COCO-specific; another application needs its own weights. The holdout has been looked at several times (never to choose this signal). The video router still uses mid_low. Experiments: `experiments/signal_*.py`.
 
+### Does a signal help on video? Not shown
+Video test of the signals (2026-11-30, 3 clips, scored against x, `experiments/video_signal.py`): with the same number of l frames, neither mid_low nor rare_unsure beats running l on every k-th frame or on random frames (l on 20%: every 5th 0.682, random 0.684 sd 0.009, mid_low 0.681, rare_unsure 0.682; always s 0.677, l 0.736). Replayed at 30 FPS with published Hailo speeds, tracked l-when-affordable without any signal gives 0.695-0.706 against 0.690-0.702 for the current settings. Only 3 clips and no human labels, so this can't show a small gain. Video settings unchanged.
+
 ### Photo router v1 (step 3) and the optimisation pass (older score: mid_low)
 `yolo_router/router.py`: run `first` (s), compute an uncertainty score from its detections, and escalate to a bigger model by threshold. `route(image)` handles one image (and video); `route_batch(images)` makes the same decisions but groups the work to avoid switching models (photos only). All settings are in the config's `router:` section.
 
