@@ -1,0 +1,48 @@
+# Raspberry Pi 5 (4 GB) on its CPU only, WITHOUT the Hailo (the professor's Stage 1).
+# Same .pt weights as the Mac. Router thresholds are the Mac's: this config is for checking that everything runs
+# and for measuring CPU speed, not for tuning.
+backend: ultralytics
+device: cpu
+
+models:
+  n: yolo26n.pt
+  s: yolo26s.pt
+  m: yolo26m.pt
+  l: yolo26l.pt
+  x: yolo26x.pt   # not copied to the Pi (too slow on its CPU)
+
+imgsz: 640
+conf: 0.25
+iou: 0.7
+
+# Measured 2026-12-09 on the Pi 5 CPU: medians over 20 COCO reference images x 2 reps (benchmark.py --limit 20 --reps 2).
+costs_ms: {n: 260.6, s: 748.1, m: 2197.8, l: 2794.6}
+
+router:
+  first: s
+  score: rare_unsure
+  class_weights: class_weights_coco.json
+  levels:
+    - {threshold: 0.7397, model: l}
+  shrink_once: true
+  small_area: 0.003
+  cross_iou: 0.6
+
+video_router:
+  fast: s
+  big: l
+  score: mid_low
+  trigger: 8
+  refresh_frames: 10
+  carry_frames: 10
+  track_conf: 0.25
+  match_iou: 0.3
+  max_missing: 10
+  time_source: measured
+
+profiles:
+  photo:
+    reference_model: m
+    max_map_drop: 0.02
+  video:
+    target_fps: 30   # the Pi target; the CPU alone is not expected to reach it
