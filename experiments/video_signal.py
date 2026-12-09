@@ -1,4 +1,4 @@
-import sys, copy, pickle; sys.path.insert(0,".")
+import sys, copy, pickle; sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 import numpy as np
 from yolo_router import load_config
 from yolo_router.evaluate import pseudo_labels, match

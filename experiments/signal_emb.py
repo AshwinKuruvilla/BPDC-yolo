@@ -1,4 +1,4 @@
-import sys, pickle; sys.path.insert(0,".")
+import sys, pickle; sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 import numpy as np, cv2, torch
 from pathlib import Path
 from ultralytics import YOLO

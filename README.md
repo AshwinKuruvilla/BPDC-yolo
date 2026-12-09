@@ -239,7 +239,7 @@ Open the `yolo-router` folder, open `detect.py`, and click ▶ (top right). If a
 - `docs/`: `yolo-router_report.pdf` (project report) and `make_report.py`, which builds it (needs reportlab in a separate env; see the file header).
 - `docs/router_pipeline.md` / `.docx`: how the router works, every parameter, measurement method, results and checks (Word version for sharing). Rebuild the Word file with `python docs/tools/charts.py` (flowcharts to `docs/figures/`) then `node docs/tools/md2docx.js` (needs the npm `docx` package on NODE_PATH).
 - `.gitignore`: .venv, `__pycache__`, `*.pt`, `runs/`, `.DS_Store`, videos (`*.mp4`, `*.mov`, `*.avi`), `trialpers/`.
-- Git repo on `main`, backed up to the **private** GitHub repo https://github.com/AshwinKuruvilla/BPDC-yolo (created 2026-11-07; GitHub CLI `gh` installed via Homebrew, logged in as AshwinKuruvilla). Push with `git push`. This repo has `http.postBuffer` set to 150 MB because pushes over 1 MB failed with HTTP 400. `trialpers/`, `videos/`, weights, `runs/` and datasets are gitignored.
+- Git repo on `main`, hosted on the public GitHub repo https://github.com/AshwinKuruvilla/BPDC-yolo (created 2026-11-07; GitHub CLI `gh` installed via Homebrew, logged in as AshwinKuruvilla). Push with `git push`. This repo has `http.postBuffer` set to 150 MB because pushes over 1 MB failed with HTTP 400. `trialpers/`, `videos/`, weights, `runs/` and datasets are gitignored.
 
 ## Plan / next steps
 Done (see sections above): environment, early experiments, router foundation, evaluation harness, photo router v1 + optimisation pass, honest video timing, GitHub backup, report.

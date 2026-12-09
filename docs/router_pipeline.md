@@ -357,7 +357,7 @@ Cross-class NMS parameters: overlap threshold 0.7 or 0.5, keeps the most confide
 | 12 | Real clock vs cost model | Batched router 69.8 ms vs cost-model 66.7 ms for the same escalation rate |
 | 13 | Clean-up re-checked on a second, larger set | Same conclusions on the 500 test set and the 2,000 final set |
 | 14 | `shrink_once` timing | First (noisy) test suggested 39%; careful interleaved test showed ~0–2 ms. Noise identified and rejected |
-| 15 | Backup | Private GitHub repo `AshwinKuruvilla/BPDC-yolo` matches local (files and commits) |
+| 15 | Backup | GitHub repo `AshwinKuruvilla/BPDC-yolo` matches local (files and commits) |
 | 16 | Pseudo-labels vs real labels (holdout, 28 policies) | Same ranking: Spearman 0.996, Pearson 0.997; gaps stretched ~2–2.5x |
 | 17 | Router tuned against x, checked with real labels | x allowed: 0.499 (just inside target, 58% of resamples). x excluded: 0.517 (= m) but only 3% cheaper |
 | 18 | Router v2 vs v1 at the same target (3,000 images, out-of-fold) | v2 73.2 / 73.8 ms vs v1 66.0 ms → v1 kept |
