@@ -129,7 +129,7 @@ class PiReady(unittest.TestCase):
             import yaml
             (d / "metadata.yaml").write_text(yaml.safe_dump({
                 "task": "detect", "stride": 32, "batch": 1, "imgsz": [640, 640], "names": dict(names), "channels": 3,
-                "end2end": False, "args": {}, "hailo_arch": "hailo10h", "nms": False}))
+                "end2end": False, "args": {}, "hailo_arch": "hailo8l", "nms": False}))
             cls.cfg["models"][m] = str(d)
         cls.hailo = make_detector(cls.cfg)
         ref = copy.deepcopy(load_config("mac"))
@@ -180,7 +180,7 @@ class PiReady(unittest.TestCase):
 
     def test_6_wrong_exports_are_refused(self):
         import yaml
-        for bad in ({"hailo_arch": "hailo8l", "nms": False}, {"hailo_arch": "hailo10h", "nms": True}):
+        for bad in ({"hailo_arch": "hailo10h", "nms": False}, {"hailo_arch": "hailo8l", "nms": True}):
             d = Path(tempfile.mkdtemp()) / "yolo26s_hailo_model"
             d.mkdir()
             (d / "yolo26s.hef").write_bytes(b"x")

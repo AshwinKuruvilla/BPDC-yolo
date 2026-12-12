@@ -3,7 +3,7 @@ Detections back, so moving from the Mac to the Raspberry Pi means swapping the b
 rewriting the router.
 
     Mac:  UltralyticsBackend  - runs .pt files with PyTorch on the M1 GPU (device="mps")
-    Pi:   HailoBackend        - runs *_hailo_model folders on the Hailo-10H (untested on hardware)
+    Pi:   HailoBackend        - runs *_hailo_model folders on the Hailo-8L or -10H (untested on hardware)
 """
 
 import time
@@ -99,14 +99,15 @@ class UltralyticsBackend(Detector):
 
 
 class HailoBackend(UltralyticsBackend):
-    """Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H). Loads *_hailo_model folders made on the lab's x86 Linux PC
+    """Raspberry Pi 5 + Hailo AI HAT (chip set by the config's hailo_arch: hailo8l for the AI HAT+ 13 TOPS,
+    hailo10h for the AI HAT+ 2). Loads *_hailo_model folders compiled on an x86 Linux PC
     and runs them on one shared chip connection (see hailo_backend.py). Not yet run on real hardware."""
 
     def __init__(self, cfg):
         super().__init__(cfg)
         self.device = "cpu"                       # Ultralytics' pre/post-processing; the model runs on the chip
         from .hailo_backend import install
-        install()
+        install(cfg.get("hailo_arch", "hailo8l"))
 
     def _model(self, name):
         if name not in self._loaded:

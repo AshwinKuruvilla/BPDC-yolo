@@ -1,12 +1,13 @@
-# Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H). Thresholds are the Mac's values: RE-TUNE on the Pi.
+# Raspberry Pi 5 + AI HAT+ 13 TOPS (Hailo-8L). Thresholds are the Mac's values: RE-TUNE on the Pi.
 backend: hailo
+hailo_arch: hailo8l   # must match the export (name=...); hailo10h for the AI HAT+ 2
 
 # Whole export folders (the .hef and its metadata.yaml), made by deploy/lab_export.sh on the lab PC.
 models:
   n: models/yolo26n_hailo_model
   s: models/yolo26s_hailo_model
   m: models/yolo26m_hailo_model
-  l: models/yolo26l_hailo_model   # no published Hailo-10H result: may not compile or run well
+  l: models/yolo26l_hailo_model   # no published Hailo result: may not compile or run well
   x: models/yolo26x_hailo_model   # same
 
 imgsz: 640      # fixed when a model is compiled

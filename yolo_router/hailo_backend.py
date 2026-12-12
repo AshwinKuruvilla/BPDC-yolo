@@ -29,7 +29,7 @@ def shared_vdevice():
         return _vdevice
 
 
-def install():
+def install(arch="hailo8l"):
     """Make Ultralytics use the shared-chip version when it loads a *_hailo_model folder."""
     from pathlib import Path
 
@@ -43,9 +43,9 @@ def install():
             if hef_file is None:
                 raise FileNotFoundError(f"No .hef file in {weight}. Copy the whole *_hailo_model folder to the Pi.")
             self.apply_metadata(self.read_metadata(hef_file))
-            arch = self.metadata.get("hailo_arch")
-            if arch != "hailo10h":
-                raise ValueError(f"{weight} was compiled for {arch!r}, not hailo10h. Re-export with name=hailo10h.")
+            got = self.metadata.get("hailo_arch")
+            if got != arch:
+                raise ValueError(f"{weight} was compiled for {got!r}, not {arch}. Re-export with name={arch}.")
             if self.metadata.get("nms", False):
                 raise ValueError(f"{weight} has on-chip NMS, so its confidence cut-off is fixed. Use a YOLO26 export.")
             hef = HEF(str(hef_file))
