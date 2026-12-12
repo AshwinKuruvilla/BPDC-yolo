@@ -15,8 +15,8 @@ imgsz: 640
 conf: 0.25
 iou: 0.7
 
-# Measured 2026-12-09 on the Pi 5 CPU: medians over 20 COCO reference images x 2 reps (benchmark.py --limit 20 --reps 2).
-costs_ms: {n: 260.6, s: 748.1, m: 2197.8, l: 2794.6}
+# Measured 2026-12-11 on the Pi 5 CPU, 4 threads: bench500 medians (runs/metrics/pi_cpu). (The 2026-12-09 figures used 1 thread by mistake.)
+costs_ms: {n: 187.5, s: 436.3, m: 1090.0, l: 1360.9}
 
 router:
   first: s

@@ -9,7 +9,7 @@ OUT=runs/metrics/$CONFIG
 mkdir -p "$OUT"
 KEEP_AWAKE=""
 [ "$(uname)" = "Darwin" ] && KEEP_AWAKE="caffeinate -is"      # stop the Mac sleeping mid-run
-PHASES="info idle_baseline bench_detect bench_accuracy router_bench extra_sets consistency speed cold_start imgsz_accuracy router_live robustness video soak"
+PHASES="info idle_baseline bench_detect bench_accuracy router_bench extra_sets consistency speed cold_start imgsz_accuracy router_live robustness video soak summary"
 echo "Started $(date)" | tee -a "$OUT/run.log"
 for p in $PHASES; do
   if ! $KEEP_AWAKE python measure.py --config "$CONFIG" --phases "$p" "$@" 2>&1 | tee -a "$OUT/run.log"; then

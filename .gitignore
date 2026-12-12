@@ -27,3 +27,4 @@ trialpers/
 
 # Gradio cache
 .gradio/
+*_ncnn_model/

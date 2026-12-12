@@ -1,0 +1,48 @@
+# Raspberry Pi 5 (4 GB) CPU only, NCNN engine (ARM-optimised) instead of PyTorch. Models: yolo26?_ncnn_model folders, exported with model.export(format="ncnn") (same files on any machine).
+# Converted from the same .pt weights as the Mac. Router thresholds are the Mac's: this config is for checking that everything runs
+# and for measuring CPU speed, not for tuning.
+backend: ultralytics
+device: cpu
+
+models:
+  n: yolo26n_ncnn_model
+  s: yolo26s_ncnn_model
+  m: yolo26m_ncnn_model
+  l: yolo26l_ncnn_model
+  x: yolo26x.pt   # not copied to the Pi (too slow on its CPU)
+
+imgsz: 640
+conf: 0.25
+iou: 0.7
+
+# Measured 2026-12-11 on the Pi 5 CPU, 4 threads: bench500 medians (runs/metrics/pi_cpu). (The 2026-12-09 figures used 1 thread by mistake.)
+costs_ms: {n: 69.2, s: 167.7, m: 524.6, l: 623.0}   # measured 2026-12-12, bench500 medians (runs/metrics/pi_ncnn)
+
+router:
+  first: s
+  score: rare_unsure
+  class_weights: class_weights_coco.json
+  levels:
+    - {threshold: 0.7397, model: l}
+  shrink_once: true
+  small_area: 0.003
+  cross_iou: 0.6
+
+video_router:
+  fast: s
+  big: l
+  score: mid_low
+  trigger: 8
+  refresh_frames: 10
+  carry_frames: 10
+  track_conf: 0.25
+  match_iou: 0.3
+  max_missing: 10
+  time_source: measured
+
+profiles:
+  photo:
+    reference_model: m
+    max_map_drop: 0.02
+  video:
+    target_fps: 30   # the Pi target; the CPU alone is not expected to reach it
