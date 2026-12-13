@@ -28,3 +28,6 @@ trialpers/
 # Gradio cache
 .gradio/
 *_ncnn_model/
+
+# compiled Hailo chip files (large, built on the compile machine)
+models/

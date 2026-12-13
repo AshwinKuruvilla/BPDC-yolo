@@ -123,7 +123,22 @@ python cleanup_experiment.py --tune runs/eval/coco_500_seed0.pkl --eval runs/eva
 - An n-first router overfits (passed tuning, failed test). s-first wins on the Mac because s costs only ~11 ms more than n. Re-check on the Pi.
 - The router helps in the s-to-m accuracy range; above m, plain l/x beats it. All costs are Mac costs.
 
-### Moving to the Raspberry Pi 5 + AI HAT+ 2 (prepared 2026-11-30, NOT yet run on hardware)
+### Pi 5 + AI HAT+ 13 TOPS (Hailo-8L): measured 2026-12-13
+Models compiled on a Windows desktop (WSL2 Ubuntu 22.04, Hailo DFC 3.34, CPU only): n 1.2 h with 1,024 calibration images; l 6.4 h with 512 (1,024 ran out of 16 GB RAM); m not compiled yet. Pi runs HailoRT 4.23 (`sudo apt install hailo-all`). Full report for all platforms: `docs/results/compare_all_platforms.md`.
+
+| bench500 | Mac mAP | Hailo mAP | Hailo ms/photo |
+|---|---|---|---|
+| n | 0.433 | 0.412 | 34 (29.5 FPS) |
+| s | 0.498 | 0.477 | 47 (21 FPS) |
+| l | 0.567 | 0.530 | 93 (11 FPS) |
+| router s→l (16% escalated) | | 0.498 | 61.5 |
+
+- INT8 costs ~0.02 mAP for n/s and 0.037 for l. Confidences drop (s by ~0.07 on average), so thresholds need re-tuning on the Pi.
+- Router: 33% cheaper than always-l for -0.032 mAP; +0.012 over a random s/l mix at the same rate (95% -0.001 to +0.023, not clear). At 40% escalation: 0.517 at ~84 ms vs random 0.496.
+- 30 FPS is out of reach on the 8L even for n (the 8L splits each model into 5-8 "contexts" swapped per frame). s holds 20.4 FPS for 15 min with 0 errors. Peak 38 °C (CPU runs: 60+ °C).
+- Two processes can't open the chip at once (`HAILO_OUT_OF_PHYSICAL_DEVICES`); the router shares one connection inside one process, which works (s->l switch costs ~3 ms).
+
+### Moving to the Raspberry Pi 5 + AI HAT (prepared 2026-11-30; Hailo-8L results above)
 1. **Mac:** `python -m unittest tests.test_pi_ready` (fake chip), `python deploy/build_pi_kit.py`, `python deploy/fetch_calibration.py` (both write to `runs/pi_kit/`, gitignored: copy it by scp/USB).
 2. **Lab PC (x86 Linux, Hailo DFC v5.x):** `bash deploy/lab_export.sh runs/pi_kit/calib s l m n`, then scp `models/` to the Pi.
 3. **Pi:** install `hailo-h10-all` (see the header of `deploy/pi_setup.sh`), `bash deploy/pi_setup.sh`, then `python deploy/preflight.py`, then `python deploy/worth_it.py`.

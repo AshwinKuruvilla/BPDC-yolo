@@ -70,6 +70,9 @@ def router_analysis(dets, files, gt, cfg, costs, gflops=None, boot=200, seed=0):
     big = rcfg["levels"][-1]["model"]
     ref = cfg["profiles"]["photo"]["reference_model"]
     models = [m for m in MODELS if m in dets]
+    if ref not in models:       # e.g. m not compiled for the Hailo-8L: compare against the big model instead
+        print(f"reference model {ref!r} not measured here; using {big!r} as the reference")
+        ref = big
     parts = Parts(dets, files, gt, models)
     n = len(files)
     rng = np.random.default_rng(seed)

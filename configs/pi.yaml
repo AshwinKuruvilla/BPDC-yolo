@@ -14,7 +14,7 @@ imgsz: 640      # fixed when a model is compiled
 conf: 0.20      # Ultralytics suggests ~0.05 lower for YOLO26 on Hailo; tune on the Pi
 iou: 0.7
 
-costs_ms: {}    # fill in from benchmark.py --config pi; never copy the Mac's values
+costs_ms: {n: 35.5, s: 46.0, l: 94.6}    # benchmark.py --config pi on the Hailo-8L, 2026-12-13 (m not compiled)
 
 router:
   first: s
